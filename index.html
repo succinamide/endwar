@@ -1,0 +1,2746 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>终焉战争 · 明暗终焉</title>
+<style>html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;background:#000;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}canvas{display:block;width:100vw;height:100vh;height:100dvh;touch-action:none;outline:none;-webkit-tap-highlight-color:transparent}</style></head><body><canvas id="game" tabindex="0"></canvas>
+<script>window.addEventListener("keydown",function(e){if(e.key==="Escape")try{parent.postMessage({type:"dsh-wall-escape"},"*")}catch(_){}});window.GAME={"title":"终焉战争 · 明暗终焉","rules":{"duration":60,"hearts":3,"heroSpeed":320,"enemySpeed":120,"enemySpeedGrowth":3,"enemySpawnEvery":4,"maxEnemies":8,"maxPickups":5,"heroSize":76,"enemySize":68,"pickupSize":44,"shield":{"enabled":false,"every":3,"seconds":4}},"slots":{"background":{"tile":false,"custom":false}},"assets":{"background":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NjAiIGhlaWdodD0iNTQwIiB2aWV3Qm94PSIwIDAgOTYwIDU0MCI+PCEtLSBQbGFjZWhvbGRlciBmb3IgIuWvueaImOiDjOaZryI7IGRyYXcgb3ZlciB0aGlzIGZpbGUgb3IgZ2VuZXJhdGUgYXJ0IGZvciB0aGUgc2xvdC4gLS0+PHJlY3Qgd2lkdGg9Ijk2MCIgaGVpZ2h0PSI1NDAiIGZpbGw9ImhzbCgyNDkgMzAlIDc4JSkiLz48dGV4dCB4PSI1MCUiIHk9IjUwJSIgZG9taW5hbnQtYmFzZWxpbmU9ImNlbnRyYWwiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtZmFtaWx5PSJzYW5zLXNlcmlmIiBmb250LXdlaWdodD0iNzAwIiBmb250LXNpemU9IjE5NCIgZmlsbD0iaHNsKDI0OSA0NSUgMjIlKSI+5a+5PC90ZXh0Pjwvc3ZnPgo="}};</script>
+<script>﻿/* 终焉战争 · 明暗终焉  —  pixel card battler (vanilla canvas) */
+(function () {
+  'use strict';
+
+  var GAME = (window.GAME) || {};
+  var ASSETS = GAME.assets || {};
+
+  var canvas = document.getElementById('game');
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.id = 'game';
+    (document.body || document.documentElement).appendChild(canvas);
+  }
+  canvas.tabIndex = 0;
+  canvas.style.display = 'block';
+  canvas.style.position = 'absolute';
+  canvas.style.left = '0';
+  canvas.style.top = '0';
+  canvas.style.touchAction = 'none';
+  canvas.style.outline = 'none';
+  canvas.style.background = '#07070d';
+
+  var ctx = canvas.getContext('2d');
+  var W = 1280, H = 720;
+
+  /* Fit the 16:9 stage inside the viewport without distortion: the canvas
+   * keeps its aspect ratio and is centred, so no part of the layout (the
+   * left board column included) can be cropped or squeezed. */
+  function fit() {
+    var vw = window.innerWidth || W, vh = window.innerHeight || H;
+    var scale = Math.min(vw / W, vh / H);
+    var cw = Math.round(W * scale), ch = Math.round(H * scale);
+    canvas.style.width = cw + 'px';
+    canvas.style.height = ch + 'px';
+    canvas.style.left = Math.round((vw - cw) / 2) + 'px';
+    canvas.style.top = Math.round((vh - ch) / 2) + 'px';
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+  try {
+    document.body.style.margin = '0';
+    document.body.style.overflow = 'hidden';
+    document.body.style.background = '#07070d';
+  } catch (e) { void e; }
+
+  /* ---------------------------------------------------------------- *
+   *  PALETTE
+   * ---------------------------------------------------------------- */
+  var C = {
+    bg: '#0a0a12', bg2: '#10101c', panel: '#151527', panel2: '#1c1c33',
+    line: '#33334f', line2: '#4a4a70',
+    text: '#e9e7f2', dim: '#8b89a8', faint: '#5a5878',
+    gold: '#d9ab4f', goldD: '#8a6a28',
+    violet: '#8b5cd6', violetD: '#4d3185',
+    cyan: '#4fc3c0', red: '#d05050', green: '#5fc27a',
+    white: '#ffffff'
+  };
+
+  function px(x, y, w, h, col) { ctx.fillStyle = col; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+  function box(x, y, w, h, fill, stroke, lw) {
+    px(x, y, w, h, fill);
+    if (stroke) {
+      lw = lw || 2;
+      px(x, y, w, lw, stroke); px(x, y + h - lw, w, lw, stroke);
+      px(x, y, lw, h, stroke); px(x + w - lw, y, lw, h, stroke);
+    }
+  }
+  function txt(s, x, y, size, col, align, weight) {
+    ctx.font = (weight || '') + ' ' + size + 'px "Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
+    ctx.fillStyle = col; ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(s, x | 0, y | 0);
+  }
+
+  /* standard button with hover feedback */
+  function btn(x, y, w, h, label, enabled, accent, bgOn, bgOff) {
+    var hov = enabled && hit({ x: x, y: y, w: w, h: h }, pointer.x, pointer.y);
+    box(x, y, w, h, enabled ? (hov ? accent : (bgOn || '#1c1c33')) : (bgOff || '#12121c'),
+      enabled ? accent : '#2a2a3c', hov ? 3 : 2);
+    txt(label, x + w / 2, y + h / 2 + 7, 16, enabled ? (hov ? '#fff3cf' : accent) : C.faint, 'center', 'bold');
+  }
+  function wrap(s, maxW, size) {
+    ctx.font = size + 'px "Microsoft YaHei","PingFang SC",sans-serif';
+    var out = [], line = '';
+    for (var i = 0; i < s.length; i++) {
+      var t = line + s[i];
+      if (ctx.measureText(t).width > maxW) { out.push(line); line = s[i]; }
+      else line = t;
+    }
+    if (line) out.push(line);
+    return out;
+  }
+
+  /* truncate a single line to fit maxW (adds …) */
+  function ellipsis(s, maxW, size) {
+    ctx.font = size + 'px "Microsoft YaHei","PingFang SC",sans-serif';
+    if (ctx.measureText(s).width <= maxW) return s;
+    var out = s;
+    while (out.length > 1 && ctx.measureText(out + '…').width > maxW) out = out.slice(0, -1);
+    return out + '…';
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  CARD DATABASE  (34 cards, parsed from 第一弹·终焉朝暮.xlsx)
+   * ---------------------------------------------------------------- */
+  var CARDS = [
+    { id: '01-001', name: '盾击士', pos: 'light', pw: 2,
+      L: { n: '震慑翻转', t: '选择至多1张周围的卡牌，使被选择的卡牌翻面', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 1, pref: 'any', hint: '周围 1 张卡翻面' }, o, function (sel) {
+          flatFlip(sel); next();
+        });
+      } },
+      D: { n: '防守反击', t: '该卡牌离场时，对手必须选择弃置2张手牌或选择失去2点血量', tr: 'leave', f: function (o, at, next) {
+        var foe = opp(o);
+        if (P_(foe).hand.length >= 2) {
+          chooseOpt(foe, [{ l: '弃置 2 张手牌', v: 'd' }, { l: '失去 2 点血量', v: 'h' }], function (v) {
+            if (v === 'd') { discardP(foe, 2); next(); } else { loseHp(foe, 2); next(); }
+          });
+        } else { loseHp(foe, 2); next(); }
+      } } },
+
+    { id: '01-002', name: '钢铁守卫', pos: 'light', pw: 2,
+      L: { n: '绝对防御', t: '下个对手回合结束前，己方所有明面卡牌不受对技能翻面效果影响', f: function (o, at, next) {
+        S.immuneLight[o] = S.turnNo + 2; log(o, '己方明面卡免疫技能翻面');
+        next();
+      } },
+      D: { n: '钢铁杀机', t: '该卡牌由暗翻明时，对对手造成一点伤害', tr: 'reveal', f: function (o, at, next) {
+        dmg(o, opp(o), 1); next();
+      } } },
+
+    { id: '01-003', name: '战争鼓手', pos: 'dark', pw: 2,
+      L: { n: '战歌激昂', t: '选择至多2张相邻的己方明面卡牌，本回合中，被选择的卡牌对对手造成伤害翻倍', f: function (o, at, next) {
+        var pool = occ(adj(at)).filter(function (i) { return S.cells[i].owner === o && S.cells[i].face === 'light'; });
+        ask({ pool: pool, max: 2, pref: 'own', hint: '相邻己方明面卡，伤害翻倍' }, o, function (sel) {
+          sel.forEach(function (i) { S.cells[i].dbl = S.turnNo; });
+          if (sel.length) log(o, '战歌激昂：' + sel.length + ' 张卡伤害翻倍');
+          next();
+        });
+      } },
+      D: { n: '士气溃散', t: '该卡牌由暗翻明时，本回合中，相邻的所有卡牌无法触发暗面效果', tr: 'reveal', f: function (o, at, next) {
+        adj(at).forEach(function (i) { if (S.cells[i]) S.cells[i].noDark = S.turnNo; });
+        log(o, '士气溃散：相邻卡牌本回合暗面失效');
+        next();
+      } } },
+
+    { id: '01-004', name: '暗影刺客', pos: 'dark', pw: 3,
+      L: { n: '致命背刺', t: '选择至多1张相邻的对手明面卡牌，将被选择的卡牌翻面，并对对手造成1点伤害', f: function (o, at, next) {
+        var pool = occ(adj(at)).filter(function (i) { var c = S.cells[i]; return c.owner !== o && c.face === 'light'; });
+        ask({ pool: pool, max: 1, pref: 'enemy', hint: '相邻敌方明面卡' }, o, function (sel) {
+          flatFlip(sel); if (sel.length) dmg(o, opp(o), 1);
+          next();
+        });
+      } },
+      D: { n: '隐匿身形', t: '该卡牌由暗翻明时，可将该卡牌放置到另一个己方空位（此次放置不触发相邻翻转）', tr: 'reveal', f: function (o, at, next) {
+        var empt = emptiesOf(o).filter(function (i) { return i !== at; });
+        if (!empt.length) return next();
+        if (o !== 'p') { moveCard(at, empt[0]); return next(); }
+        ask({ pool: empt, max: 1, pref: 'empty', hint: '移动到另一个己方空位' }, o, function (sel) {
+          if (sel.length) moveCard(at, sel[0]);
+          next();
+        });
+      } } },
+
+    { id: '01-005', name: '瘟疫医师', pos: 'either', pw: 3,
+      L: { n: '病毒扩散', t: '选择至多1张周围的明面卡牌，将其翻面；若翻至暗面则令其相邻卡牌翻面，若翻至明面则己方抽1张卡牌', f: function (o, at, next) {
+        var pool = occ(sur8(at)).filter(function (i) { return S.cells[i].face === 'light'; });
+        ask({ pool: pool, max: 1, pref: 'any', hint: '周围 1 张明面卡' }, o, function (sel) {
+          if (!sel.length) return next();
+          var i = sel[0], was = S.cells[i].face;
+          var now = flipCell(i);
+          if (now === 'dark') {
+            adj(i).forEach(function (t) { if (S.cells[t]) flipCell(t); });
+          } else if (now === 'light') {
+            drawCards(o, 1);
+          }
+          void was; next();
+        });
+      } },
+      D: { n: '瘟疫源头', t: '该卡牌离场时，对对手造成2点伤害', tr: 'leave', f: function (o, at, next) {
+        dmg(o, opp(o), 2); next();
+      } } },
+
+    { id: '01-006', name: '元素法师', pos: 'either', pw: 4,
+      L: { n: '元素冲击', t: '选择至多1张相邻的卡牌，使被选择的卡牌离场', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 1, pref: 'any', hint: '相邻 1 张卡离场' }, o, function (sel) {
+          if (sel.length) killCell(sel[0]);
+          next();
+        });
+      } },
+      D: { n: '元素暴走', t: '该卡牌由暗翻明时，选择至多2张相邻的暗面卡牌令其离场，然后对双方各造成一点伤害', tr: 'reveal', f: function (o, at, next) {
+        var pool = occ(adj(at)).filter(function (i) { return S.cells[i].face === 'dark'; });
+        ask({ pool: pool, max: 2, pref: 'any', hint: '相邻暗面卡离场' }, o, function (sel) {
+          sel.forEach(function (i) { killCell(i); });
+          dmg(o, 'p', 1); dmg(o, 'e', 1);
+          next();
+        });
+      } } },
+
+    { id: '01-007', name: '混乱魔方', pos: 'dark', pw: 3,
+      L: { n: '虚无重组', t: '选择2张对手的卡牌，将其互换位置，并使被互换位置的卡牌翻面', f: function (o, at, next) {
+        var pool = ownCells(opp(o));
+        ask({ pool: pool, max: 2, min: 2, pref: 'enemy', hint: '选择敌方 2 张卡互换' }, o, function (sel) {
+          if (sel.length === 2) {
+            var a = S.cells[sel[0]], b = S.cells[sel[1]];
+            S.cells[sel[0]] = b; S.cells[sel[1]] = a;
+            flipCell(sel[0]); flipCell(sel[1]);
+            log(o, '虚无重组：互换 2 张敌方卡');
+          }
+          next();
+        });
+      } },
+      D: { n: '混沌启示', t: '该卡牌由暗翻明时，查看至多1张对手的暗面卡牌', tr: 'reveal', f: function (o, at, next) {
+        var pool = occ(ownCells(opp(o))).filter(function (i) { return S.cells[i].face === 'dark'; });
+        if (!pool.length) return next();
+        if (o === 'p') { S.cells[pool[0]].seen = true; log(o, '混沌启示：窥见了 1 张敌方暗面卡'); }
+        next();
+      } } },
+
+    { id: '01-008', name: '终焉沙漏', pos: 'light', pw: 2,
+      L: { n: '倒计时', t: '选择至多一张周围的卡牌，在下个对手回合结束时，使被选择的卡牌离场', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 1, pref: 'enemy', hint: '倒计时目标' }, o, function (sel) {
+          if (sel.length) {
+            var i = sel[0];
+            S.delayed.push({ turnNo: S.turnNo + 2, fn: function () { killCell(i); } });
+            S.cells[i].marked = true;
+            log(o, '倒计时启动');
+          }
+          next();
+        });
+      } },
+      D: { n: '反向终末', t: '该卡牌由暗翻明时，若己方至少有15张手牌，则本次游戏己方胜利', tr: 'reveal', f: function (o, at, next) {
+        if (P_(o).hand.length >= 15) win(o, '反向终末');
+        next();
+      } } },
+
+    { id: '01-009', name: '时间船锚', pos: 'either', pw: 3,
+      L: { n: '定点抛锚', t: '选择至多1张相邻的卡牌：若为明面，对对手造成一点伤害并翻面；若为暗面，则使其离场', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 1, pref: 'any', hint: '相邻 1 张卡' }, o, function (sel) {
+          if (!sel.length) return next();
+          var i = sel[0], face = S.cells[i].face;
+          if (face === 'light') { dmg(o, opp(o), 1); flipCell(i); }
+          else killCell(i);
+          next();
+        });
+      } },
+      D: { n: '时间回溯', t: '该卡牌离场时，选择至多1张弃牌堆中的卡牌，将其加入手牌', tr: 'leave', f: function (o, at, next) {
+        var d = P_(o).discard;
+        if (!d.length) return next();
+        var cid = d.pop();
+        P_(o).hand.push(cid);
+        log(o, '时间回溯：回收 ' + CARD(cid).name);
+        next();
+      } } },
+
+    { id: '01-010', name: '焚化使徒', pos: 'dark', pw: 3,
+      L: { n: '万物焚化', t: '抽3张卡牌，然后使周围1张己方卡牌离场', f: function (o, at, next) {
+        drawCards(o, 3);
+        var pool = occ(sur8(at)).filter(function (i) { return S.cells[i].owner === o; });
+        ask({ pool: pool, max: 1, pref: 'ownWeak', hint: '焚化周围 1 张己方卡' }, o, function (sel) {
+          if (sel.length) killCell(sel[0]);
+          next();
+        });
+      } },
+      D: { n: '余烬复苏', t: '该卡牌由暗翻明时，双方各弃置1张手牌', tr: 'reveal', f: function (o, at, next) {
+        discardP(o, 1); discardP(opp(o), 1); next();
+      } } },
+
+    { id: '01-011', name: '归日牛仔', pos: 'light', pw: 2,
+      L: { n: '昨日左轮', t: '选择至多1张对手的卡牌，使被选择的卡牌相邻的卡牌翻面', f: function (o, at, next) {
+        ask({ pool: occ(ownCells(opp(o))), max: 1, pref: 'enemy', hint: '敌方 1 张卡' }, o, function (sel) {
+          if (sel.length) adj(sel[0]).forEach(function (t) { if (S.cells[t]) flipCell(t); });
+          next();
+        });
+      } },
+      D: { n: '回忆流光', t: '该卡牌离场时，选择至多2张周围的卡牌，将其离场后加入己方手牌', tr: 'leave', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 2, pref: 'any', hint: '回收周围 2 张卡' }, o, function (sel) {
+          sel.forEach(function (i) {
+            var c = S.cells[i];
+            if (!c) return;
+            P_(o).hand.push(c.cid);
+            S.cells[i] = null;
+            fx('leave', i);
+          });
+          next();
+        });
+      } } },
+
+    { id: '01-012', name: '昔日猎手', pos: 'either', pw: 2,
+      L: { n: '往日射击', t: '选择至多1张相邻的卡牌翻面；若翻至明面，对对手造成1点伤害并使该卡离场', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 1, pref: 'any', hint: '相邻 1 张卡' }, o, function (sel) {
+          if (!sel.length) return next();
+          var i = sel[0];
+          var now = flipCell(i);
+          if (now === 'light') { dmg(o, opp(o), 1); killCell(i); }
+          next();
+        });
+      } },
+      D: { n: '昔日消散', t: '该卡牌离场时，双方各弃置2张手牌', tr: 'leave', f: function (o, at, next) {
+        discardP(o, 2); discardP(opp(o), 2); next();
+      } } },
+
+    { id: '01-013', name: '次元歌姬', pos: 'either', pw: 2,
+      L: { n: '次元咏叹', t: '选择1种放置类型，下个对手回合结束前，该类型卡牌获得暗面效果：该卡牌离场时加入己方手牌', f: function (o, at, next) {
+        chooseOpt(o, [{ l: '必明面', v: 'light' }, { l: '必暗面', v: 'dark' }, { l: '明暗皆可', v: 'either' }], function (v) {
+          S.recallType = v; S.recallUntil = S.turnNo + 2; S.recallOwner = o;
+          log(o, '次元咏叹：' + v + ' 类型获得回收');
+          next();
+        });
+      } },
+      D: { n: '相位偏移', t: '该卡牌由暗翻明时，本回合中，双方玩家放置卡牌时必须先明示卡牌', tr: 'reveal', f: function (o, at, next) {
+        S.revealPlace = S.turnNo; log(o, '相位偏移：本回合放置需明示'); next();
+      } } },
+
+    { id: '01-014', name: '虚空低语者', pos: 'dark', pw: 3,
+      L: { n: '心智解离', t: '选择至多1张相邻的明面卡牌，下个己方回合开始前，其明面技能替换为"弃置1张手牌"', f: function (o, at, next) {
+        var pool = occ(adj(at)).filter(function (i) { return S.cells[i].face === 'light'; });
+        ask({ pool: pool, max: 1, pref: 'enemy', hint: '相邻明面卡，技能被替换' }, o, function (sel) {
+          if (sel.length) { S.cells[sel[0]].noSkill = S.turnNo + 2; log(o, '心智解离生效'); }
+          next();
+        });
+      } },
+      D: { n: '虚空共鸣', t: '该卡牌由暗翻明时，选择至多1张周围的卡牌翻面，若触发其他暗面效果，则对对手造成1点伤害', tr: 'reveal', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 1, pref: 'any', hint: '周围 1 张卡翻面' }, o, function (sel) {
+          var before = S.revealCount;
+          flatFlip(sel);
+          if (S.revealCount > before) dmg(o, opp(o), 1);
+          next();
+        });
+      } } },
+
+    { id: '01-015', name: '冥荒暗龙', pos: 'light', pw: 5,
+      L: { n: '冥荒低语', t: '选择周围2张周围的己方明面卡牌，使其离场，然后对对手造成4点伤害', f: function (o, at, next) {
+        var pool = occ(sur8(at)).filter(function (i) { return S.cells[i].owner === o && S.cells[i].face === 'light'; });
+        ask({ pool: pool, max: 2, min: Math.min(2, pool.length), pref: 'ownWeak', hint: '献祭己方 2 张明面卡' }, o, function (sel) {
+          sel.forEach(function (i) { killCell(i); });
+          dmg(o, opp(o), 4);
+          next();
+        });
+      } },
+      D: { n: '暗潮涌动', t: '该卡牌由暗翻明时，将该卡牌相邻的卡牌翻面', tr: 'reveal', f: function (o, at, next) {
+        adj(at).forEach(function (i) { if (S.cells[i]) flipCell(i); });
+        next();
+      } } },
+
+    { id: '01-016', name: '阴阳戏偶师', pos: 'either', pw: 3,
+      L: { n: '提线木偶', t: '选择1张相邻的己方卡牌令其离场，本回合中，己方的行动次数+2', f: function (o, at, next) {
+        var pool = occ(adj(at)).filter(function (i) { return S.cells[i].owner === o; });
+        ask({ pool: pool, max: 1, pref: 'ownWeak', hint: '献祭 1 张相邻己方卡' }, o, function (sel) {
+          if (sel.length) killCell(sel[0]);
+          S.ap += 2; S.bonusAp += 2;
+          log(o, '提线木偶：行动次数 +2');
+          next();
+        });
+      } },
+      D: { n: '命运反串', t: '该卡牌离场时，将双方所有卡牌翻面', tr: 'leave', f: function (o, at, next) {
+        for (var i = 0; i < 12; i++) if (S.cells[i]) S.cells[i].face = S.cells[i].face === 'light' ? 'dark' : 'light';
+        log(o, '命运反串：全场翻面');
+        next();
+      } } },
+
+    { id: '01-017', name: '堙灭石像', pos: 'dark', pw: 3,
+      L: { n: '引力基点', t: '选择至多1张对手的卡牌，将其放回对手的手牌（不触发离场效果）', f: function (o, at, next) {
+        ask({ pool: occ(ownCells(opp(o))), max: 1, pref: 'enemy', hint: '敌方 1 张卡回手' }, o, function (sel) {
+          if (sel.length) {
+            var c = S.cells[sel[0]];
+            P_(c.owner).hand.push(c.cid); S.cells[sel[0]] = null; fx('leave', sel[0]);
+          }
+          next();
+        });
+      } },
+      D: { n: '终焉坍塌', t: '该卡牌由暗翻明时，选择至多1个周围的卡牌，使其与其相邻的卡牌离场；若至少2张对手卡离场，弃置己方所有手牌并回复1点血量', tr: 'reveal', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 1, pref: 'enemy', hint: '坍塌中心' }, o, function (sel) {
+          if (!sel.length) return next();
+          var hits = [sel[0]].concat(adj(sel[0]));
+          var foeHit = 0;
+          hits.forEach(function (i) {
+            var c = S.cells[i]; if (!c) return;
+            if (c.owner !== o) foeHit++;
+            killCell(i, { noLeave: true });
+          });
+          if (foeHit >= 2) {
+            var h = P_(o).hand.splice(0, P_(o).hand.length);
+            h.forEach(function (cid) { P_(o).discard.push(cid); });
+            heal(o, 1);
+          }
+          next();
+        });
+      } } },
+
+    { id: '01-018', name: '能量爆破手', pos: 'light', pw: 4,
+      L: { n: '安置炸弹', t: '选择至多1张相邻的卡牌，使被选择的卡牌翻面', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 1, pref: 'any', hint: '相邻 1 张卡翻面' }, o, function (sel) {
+          flatFlip(sel); next();
+        });
+      } },
+      D: { n: '能量爆破', t: '该卡牌由暗翻明时，对对手造成3点伤害，并弃置己方所有手牌', tr: 'reveal', f: function (o, at, next) {
+        dmg(o, opp(o), 3);
+        var h = P_(o).hand.splice(0, P_(o).hand.length);
+        h.forEach(function (cid) { P_(o).discard.push(cid); });
+        next();
+      } } },
+
+    { id: '01-019', name: '森林法师', pos: 'light', pw: 2,
+      L: { n: '自然治疗', t: '回复己方1点血量', f: function (o, at, next) { heal(o, 1); next(); } },
+      D: { n: '森林颂歌', t: '该卡牌由暗翻明时，回复一点血量', tr: 'reveal', f: function (o, at, next) { heal(o, 1); next(); } } },
+
+    { id: '01-020', name: '背棺人', pos: 'dark', pw: 2,
+      L: { n: '棺破魂出', t: '选择至多1张卡牌使其翻面，若翻至暗面，对对手造成2点伤害并回复1点血量', f: function (o, at, next) {
+        ask({ pool: occ(S.cells.map(function (c, i) { return i; })), max: 1, pref: 'any', hint: '场上 1 张卡翻面' }, o, function (sel) {
+          if (!sel.length) return next();
+          var now = flipCell(sel[0]);
+          if (now === 'dark') { dmg(o, opp(o), 2); heal(o, 1); }
+          next();
+        });
+      } },
+      D: { n: '沉重棺椁', t: '该卡牌由暗翻明时，本回合中，该卡牌无法使用明面技能', tr: 'reveal', f: function (o, at, next) {
+        if (S.cells[at]) S.cells[at].noSkill = S.turnNo;
+        next();
+      } } },
+
+    { id: '01-021', name: '回魂术士', pos: 'either', pw: 3,
+      L: { n: '魂归来兮', t: '下个己方回合结束前，己方每失去1张手牌回复1点血量；己方每失去1点血量抽1张卡牌', f: function (o, at, next) {
+        S.soulHeal[o] = S.turnNo + 2; log(o, '魂归来兮生效');
+        next();
+      } },
+      D: { n: '众魂飞兮', t: '该卡牌由暗翻明时，己方选择失去任意点血量或选择弃置任意张手牌', tr: 'reveal', f: function (o, at, next) {
+        chooseOpt(o, [{ l: '失去 2 点血量', v: 'h' }, { l: '弃置 2 张手牌', v: 'd' }], function (v) {
+          if (v === 'h') loseHp(o, 2); else discardP(o, 2);
+          next();
+        });
+      } } },
+
+    { id: '01-022', name: '终焉见证者', pos: 'dark', pw: 5,
+      L: { n: '终焉将至', t: '当己方血量少于4时，对对手造成4点伤害，然后使此卡牌离场', f: function (o, at, next) {
+        if (P_(o).hp < 4) { dmg(o, opp(o), 4); killCell(at, { noLeave: true }); }
+        else log(o, '血量不足 4，无法发动');
+        next();
+      } },
+      D: { n: '见！证！', t: '该卡牌由暗翻明时，若对手血量少于3，则本次游戏己方胜利', tr: 'reveal', f: function (o, at, next) {
+        if (P_(opp(o)).hp < 3) win(o, '终焉见证');
+        next();
+      } } },
+
+    { id: '01-023', name: '永燃星火', pos: 'light', pw: 3,
+      L: { n: '星火相传', t: '弃置1张手牌，然后回复己方1点血量，本回合中，己方行动次数+1', f: function (o, at, next) {
+        discardP(o, 1); heal(o, 1); S.ap += 1; S.bonusAp += 1;
+        log(o, '星火相传：行动次数 +1');
+        next();
+      } },
+      D: { n: '星火引擎', t: '该卡牌离场时，下一个己方回合中，己方行动次数+2', tr: 'leave', f: function (o, at, next) {
+        S.extraAp[o] += 2; log(o, '星火引擎：下回合 +2 行动');
+        next();
+      } } },
+
+    { id: '01-024', name: '金币大亨', pos: 'either', pw: 4,
+      L: { n: '金币暴击', t: '选择至少3张己方的卡牌使其离场，并对对手造成6点伤害。此伤害不受任何己方效果影响', f: function (o, at, next) {
+        var pool = ownCells(o).filter(function (i) { return i !== at; });
+        if (pool.length < 3) { log(o, '金币不足：需 3 张己方卡'); return next(); }
+        ask({ pool: pool, max: 3, min: 3, pref: 'ownWeak', hint: '献祭己方 3 张卡' }, o, function (sel) {
+          sel.forEach(function (i) { killCell(i); });
+          dmgRaw(opp(o), 6);
+          next();
+        });
+      } },
+      D: { n: '金权壁垒', t: '该卡牌由暗翻明时，本回合中，该卡牌不会受到任何对方明面技能影响', tr: 'reveal', f: function (o, at, next) {
+        if (S.cells[at]) S.cells[at].immune = S.turnNo;
+        next();
+      } } },
+
+    { id: '01-025', name: '先知', pos: 'light', pw: 2,
+      L: { n: '窥探未来', t: '查看抽牌堆顶5张卡牌，选择至多一张加入手牌，其余以任意顺序放回抽牌堆底', f: function (o, at, next) {
+        var d = P_(o).deck;
+        if (!d.length) { log(o, '抽牌堆已空'); return next(); }
+        var take = d.splice(Math.max(0, d.length - 5), Math.min(5, d.length));
+        if (o === 'p') {
+          S.peek = take.slice();
+          S.pending = { peek: take, cb: function (idx) {
+            S.pending = null;
+            if (idx >= 0) { P_(o).hand.push(take[idx]); }
+            next();
+          } };
+          pump();
+          return;
+        }
+        var best = 0;
+        for (var i = 1; i < take.length; i++) if (CARD(take[i]).pw > CARD(take[best]).pw) best = i;
+        P_(o).hand.push(take[best]);
+        take.splice(best, 1).forEach(function (cid) { d.unshift(cid); });
+        next();
+      } },
+      D: { n: '无', t: '该卡牌没有暗面效果', tr: 'reveal', f: function (o, at, next) { next(); } } },
+
+    { id: '01-026', name: '红月', pos: 'dark', pw: 4,
+      L: { n: '血祭猩红', t: '选择至多3张相邻的卡牌使其离场，并对对手造成1点伤害', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 3, pref: 'any', hint: '相邻至多 3 张卡离场' }, o, function (sel) {
+          sel.forEach(function (i) { killCell(i); });
+          if (sel.length) dmg(o, opp(o), 1);
+          next();
+        });
+      } },
+      D: { n: '红月初升', t: '该卡牌由暗翻明时，选择至多1张对手的卡牌翻面', tr: 'reveal', f: function (o, at, next) {
+        ask({ pool: occ(ownCells(opp(o))), max: 1, pref: 'enemy', hint: '敌方 1 张卡翻面' }, o, function (sel) {
+          flatFlip(sel); next();
+        });
+      } } },
+
+    { id: '01-027', name: '永恒令使', pos: 'either', pw: 3,
+      L: { n: '状态凝固', t: '选择至多1张相邻的卡牌，下个己方回合结束前，其不受任何卡牌效果影响', f: function (o, at, next) {
+        ask({ pool: occ(adj(at)), max: 1, pref: 'own', hint: '选择 1 张卡凝固' }, o, function (sel) {
+          if (sel.length) { S.cells[sel[0]].immune = S.turnNo + 2; log(o, '状态凝固生效'); }
+          next();
+        });
+      } },
+      D: { n: '暂停时间', t: '该卡牌离场时，立刻结束当前玩家的回合，开始一个新的己方回合', tr: 'leave', f: function (o, at, next) {
+        S.forceTurn = o; log(o, '暂停时间：回合强制结束');
+        next();
+      } } },
+
+    { id: '01-028', name: '狂笑者', pos: 'dark', pw: 2,
+      L: { n: '嬉笑监狱', t: '将该卡牌翻面（此效果仍会触发行动后翻转卡牌的效果）', f: function (o, at, next) {
+        flipCell(at); next();
+      } },
+      D: { n: '狂笑深渊', t: '该卡牌由暗翻明时，对对手造成1点伤害，并使该卡牌翻面', tr: 'reveal', f: function (o, at, next) {
+        dmg(o, opp(o), 1);
+        if (S.cells[at]) S.cells[at].face = 'dark';
+        next();
+      } } },
+
+    { id: '01-029', name: '鬼面骑士', pos: 'light', pw: 3,
+      L: { n: '恶鬼复苏', t: '下个己方回合结束前，该卡牌周围每有1张卡牌翻面，则对对手造成1点伤害', f: function (o, at, next) {
+        S.cells[at].watcher = S.turnNo + 2;
+        S.watcherOwner = o;
+        log(o, '恶鬼复苏：翻面将造成伤害');
+        next();
+      } },
+      D: { n: '鬼面冲锋', t: '该卡牌由暗翻明时，对双方各造成1点伤害', tr: 'reveal', f: function (o, at, next) {
+        dmg(o, 'p', 1); dmg(o, 'e', 1);
+        next();
+      } } },
+
+    { id: '01-030', name: '黑夜窃贼', pos: 'either', pw: 2,
+      L: { n: '昏暗窃取', t: '选择1张对手的手牌，将其加入己方手牌', f: function (o, at, next) {
+        var f = P_(opp(o));
+        if (!f.hand.length) return next();
+        var i = randInt(f.hand.length);
+        P_(o).hand.push(f.hand.splice(i, 1)[0]);
+        log(o, '昏暗窃取：偷走 1 张手牌');
+        next();
+      } },
+      D: { n: '神之鬼手', t: '该卡牌离场时，选择至多3张对手的手牌，将其加入己方手牌', tr: 'leave', f: function (o, at, next) {
+        var f = P_(opp(o)), n = Math.min(3, f.hand.length);
+        for (var k = 0; k < n; k++) P_(o).hand.push(f.hand.splice(randInt(f.hand.length), 1)[0]);
+        if (n) log(o, '神之鬼手：夺取 ' + n + ' 张手牌');
+        next();
+      } } },
+
+    { id: '01-031', name: '镜像傀儡', pos: 'dark', pw: 3,
+      L: { n: '镜像复制', t: '选择1张周围的卡牌，将其明面技能作为此技能使用', f: function (o, at, next) {
+        var pool = occ(sur8(at)).filter(function (i) { return S.cells[i].face === 'light' && S.cells[i].cid !== '01-031'; });
+        ask({ pool: pool, max: 1, pref: 'any', hint: '复制周围 1 张明面技能' }, o, function (sel) {
+          if (!sel.length) return next();
+          var t = CARD(S.cells[sel[0]].cid);
+          if (!t.L.f) return next();
+          var saved = S.depth; S.depth = (S.depth || 0) + 1;
+          if (S.depth > 2) { S.depth = saved; return next(); }
+          t.L.f(S.cells[sel[0]].owner, sel[0], function () { S.depth = saved; next(); });
+        });
+      } },
+      D: { n: '破碎镜面', t: '该卡牌由暗翻明时，抽1张卡牌', tr: 'reveal', f: function (o, at, next) {
+        drawCards(o, 1); next();
+      } } },
+
+    { id: '01-032', name: '熵增引擎', pos: 'light', pw: 3,
+      L: { n: '熵流加速', t: '弃置2张手牌，将抽牌堆顶至多3张卡牌根据放置标识放置于场上空位（不触发相邻翻转）', f: function (o, at, next) {
+        discardP(o, 2);
+        var placed = 0;
+        for (var k = 0; k < 3; k++) {
+          var d = P_(o).deck; if (!d.length) break;
+          var empt = emptiesOf(o); if (!empt.length) break;
+          var cid = d.pop(), card = CARD(cid);
+          var face = card.pos === 'either' ? 'light' : card.pos;
+          S.cells[empt[randInt(empt.length)]] = { cid: cid, owner: o, face: face, uid: ++S.uid };
+          placed++;
+        }
+        log(o, '熵流加速：放置 ' + placed + ' 张');
+        next();
+      } },
+      D: { n: '热寂终结', t: '该卡牌离场时，己方将所有手牌以任意顺序放回抽牌堆底，然后抽取等量卡牌', tr: 'leave', f: function (o, at, next) {
+        var h = P_(o).hand.splice(0, P_(o).hand.length);
+        h.forEach(function (cid) { P_(o).deck.unshift(cid); });
+        drawCards(o, h.length);
+        next();
+      } } },
+
+    { id: '01-033', name: '磁暴核心', pos: 'either', pw: 3,
+      L: { n: '极致反转', t: '选择至多1列，将该列所有卡牌翻面', f: function (o, at, next) {
+        var pool = [0, 1, 2].filter(function (c) { var any = false; for (var r = 0; r < 4; r++) if (S.cells[r * 3 + c]) any = true; return any; });
+        ask({ pool: pool, max: 1, pref: 'enemy', hint: '选择 1 列全部翻面' }, o, function (sel) {
+          if (sel.length) {
+            var col = sel[0];
+            for (var r = 0; r < 4; r++) { var i = r * 3 + col; if (S.cells[i]) flipCell(i); }
+            log(o, '极致反转：第 ' + (col + 1) + ' 列翻面');
+          }
+          next();
+        });
+      } },
+      D: { n: '电磁超载', t: '该卡牌由暗翻明时，双方各弃置1张手牌', tr: 'reveal', f: function (o, at, next) {
+        discardP(o, 1); discardP(opp(o), 1); next();
+      } } },
+
+    { id: '01-034', name: '黑暗伯爵', pos: 'dark', pw: 3,
+      L: { n: '黑色制裁', t: '选择1张周围的卡牌使其离场，并使双方各回复1点血量', f: function (o, at, next) {
+        ask({ pool: occ(sur8(at)), max: 1, pref: 'enemy', hint: '周围 1 张卡离场' }, o, function (sel) {
+          if (sel.length) killCell(sel[0]);
+          heal(o, 1); heal(opp(o), 1);
+          next();
+        });
+      } },
+      D: { n: '黑色领域', t: '该卡牌由暗翻明时，可以选择对对手造成2点伤害，并使其翻面', tr: 'reveal', f: function (o, at, next) {
+        chooseOpt(o, [{ l: '造成 2 点伤害', v: 'y' }, { l: '不发动', v: 'n' }], function (v) {
+          if (v === 'y') { dmg(o, opp(o), 2); if (S.cells[at]) S.cells[at].face = 'dark'; }
+          next();
+        });
+      } } }
+  ];
+
+  var BYID = {};
+  CARDS.forEach(function (c) { BYID[c.id] = c; });
+  function CARD(id) { return BYID[id] || { name: '?', id: id, pw: 1, L: {}, D: {}, pos: 'either' }; }
+  function mkColOf(card) {
+    return card.pos === 'light' ? C.gold : (card.pos === 'dark' ? C.violet : C.cyan);
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  GAME STATE
+   * ---------------------------------------------------------------- */
+  var S = null;
+
+  function newState() {
+    return {
+      screen: 'title',
+      sub: 'main',
+      me: { hp: 10, hand: [], deck: [], discard: [], maxHp: 10 },
+      foe: { hp: 10, hand: [], deck: [], discard: [], maxHp: 10 },
+      cells: new Array(12).fill(null),
+      turn: 'p', turnNo: 0, ap: 3, bonusAp: 0,
+      uid: 0, q: [], pumping: false, pending: null, busy: false, qBlock: false,
+      over: false, winner: null, winReason: '',
+      log: [], anim: [], floaters: [],
+      immuneLight: { p: 0, e: 0 },
+      extraAp: { p: 0, e: 0 },
+      soulHeal: { p: 0, e: 0 },
+      delayed: [],
+      peek: null,
+      depth: 0,
+      revealCount: 0,
+      revealPlace: 0,
+      recallType: null, recallUntil: 0, recallOwner: null,
+      forceTurn: null,
+      selHand: -1, selCell: -1, hoverHand: -1, hoverCell: -1, buildSel: null, buildHover: null,
+      dmgDealt: 0, stats: { played: 0, flips: 0 },
+      fps: 60, lastT: 0, acc: 0, frames: 0,
+      aiDelay: 0,
+      helpOpen: false,
+      msg: '', msgT: 0,
+      // --- animation / pacing ---
+      fx: {},            // cell index -> { type, t, dur }
+      handFx: {},        // hand index -> t
+      banner: null,      // { text, sub, t, dur }
+      shake: 0,
+      timers: [],
+      paused: false,
+      qBlockT: 0, pauseT: 0,
+      wantEnd: false,
+      logScroll: 0,
+      logCollapsed: false,
+      fly: [],
+      tip: null,
+      speed: 1.6,        // animation & AI pacing multiplier (1 = brisk, 1.6 = slow)
+      settings: false,
+      settingsLeave: false
+    };
+  }
+
+  /* schedule a delayed callback in game time (seconds) */
+  function after(sec, fn) { S.timers.push({ t: sec, fn: fn }); }
+
+  function pingFx(i, type, dur) {
+    S.fx[i] = { type: type, t: 0, dur: dur || 0.45 };
+  }
+  function showBanner(text, sub) {
+    S.banner = { text: text, sub: sub || '', t: 0, dur: 1.5 };
+  }
+
+  function side(s) { return s === 'p' ? S.me : S.foe; }
+  function P_(s) { return s === 'p' ? S.me : S.foe; }
+  function opp(s) { return s === 'p' ? 'e' : 'p'; }
+  function randInt(n) { return Math.floor(Math.random() * n); }
+
+  function log(o, m) {
+    S.log.push({ s: o, m: m });
+    if (S.log.length > 60) S.log.shift();
+  }
+  function toast(m) { S.msg = m; S.msgT = 1.4; }
+
+  /* ---------------------------------------------------------------- *
+   *  BOARD HELPERS
+   * ---------------------------------------------------------------- */
+  var COLS = 3, ROWS = 4;
+  function inB(r, c) { return r >= 0 && r < ROWS && c >= 0 && c < COLS; }
+  function adj(i) {
+    var r = (i / 3) | 0, c = i % 3, out = [];
+    [[r - 1, c], [r + 1, c], [r, c - 1], [r, c + 1]].forEach(function (p) {
+      if (inB(p[0], p[1])) out.push(p[0] * 3 + p[1]);
+    });
+    return out;
+  }
+  function sur8(i) {
+    var r = (i / 3) | 0, c = i % 3, out = [];
+    for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      if (inB(r + dr, c + dc)) out.push((r + dr) * 3 + (c + dc));
+    }
+    return out;
+  }
+  function occ(list) { return list.filter(function (i) { return !!S.cells[i]; }); }
+  function ownCells(s) {
+    var out = [];
+    for (var i = 0; i < 12; i++) if (S.cells[i] && S.cells[i].owner === s) out.push(i);
+    return out;
+  }
+  function emptiesOf(s) {
+    var out = [];
+    for (var i = 0; i < 12; i++) {
+      var row = (i / 3) | 0;
+      var mine = s === 'p' ? row >= 2 : row < 2;
+      if (mine && !S.cells[i]) out.push(i);
+    }
+    return out;
+  }
+  function isMyRow(i, s) { var row = (i / 3) | 0; return s === 'p' ? row >= 2 : row < 2; }
+
+  /* ---------------------------------------------------------------- *
+   *  EFFECT QUEUE / PUMP
+   * ---------------------------------------------------------------- */
+  function push(fn) { S.q.push(fn); }
+
+  function pump() {
+    if (S.pumping) return;
+    S.pumping = true;
+    var guard = 0;
+    while (S.q.length && !S.pending && !S.over && !S.qBlock && guard++ < 400) {
+      var item = S.q.shift();
+      item(function () { pump(); });
+      if (S.pending || S.qBlock) break;
+    }
+    S.pumping = false;
+  }
+
+  /* Pause the effect queue for `sec` seconds (used to let a beat play out),
+   * then continue with `next`. */
+  function waitThen(sec, next) {
+    S.qBlock = true;
+    after(sec, function () { S.qBlock = false; next(); });
+  }
+
+  /* ask({pool,max,min,pref,hint}, actorSide, cb) */
+  function ask(spec, actor, cb) {
+    var pool = (spec.pool || []).slice();
+    var max = Math.min(spec.max == null ? 1 : spec.max, pool.length);
+    var min = Math.min(spec.min == null ? 0 : spec.min, max);
+    if (!pool.length || max <= 0) return cb([]);
+    if (pool.length <= min) return cb(pool.slice(0, min));
+    if (actor !== 'p' || S.over) return cb(aiChoose(spec, pool, max, min));
+    spec.pool = pool; spec.max = max; spec.min = min;
+    S.pending = { spec: spec, chosen: [], cb: cb };
+  }
+
+  function aiChoose(spec, pool, max, min) {
+    var who = S.turn;
+    var scored = pool.map(function (i) {
+      var c = S.cells[i];
+      if (!c) return { i: i, s: -99 };
+      var s;
+      if (spec.pref === 'ownWeak') s = c.owner === who ? (8 - CARD(c.cid).pw) : -6;
+      else if (spec.pref === 'own') s = c.owner === who ? 3 : 0;
+      else if (spec.pref === 'enemy') s = c.owner !== who ? 3 + (c.face === 'light' ? 1 : 0) : -1;
+      else if (spec.pref === 'empty') s = 1;
+      else s = (c.owner !== who ? 3 : 1) + (c.face === 'dark' ? 1 : 0);
+      return { i: i, s: s };
+    }).sort(function (a, b) { return b.s - a.s; });
+    var n = min > 0 ? min : Math.min(1, max);
+    return scored.slice(0, n).map(function (x) { return x.i; });
+  }
+
+  function chooseOpt(o, opts, cb) {
+    if (o !== 'p' || S.over) {
+      var pick = 0;
+      if (opts.length === 2) pick = randInt(2);
+      return cb(opts[pick].v);
+    }
+    S.pending = { choice: { o: o, opts: opts, cb: cb } };
+  }
+
+  function flatFlip(sel) { (sel || []).forEach(function (i) { if (S.cells[i]) flipCell(i); }); }
+
+  /* ---------------------------------------------------------------- *
+   *  CORE ACTIONS (board mutation)
+   * ---------------------------------------------------------------- */
+  function flipCell(i) {
+    var c = S.cells[i];
+    if (!c) return null;
+    if (c.immune && c.immune > S.turnNo) { log('——', '状态凝固：翻面被阻止'); return c.face; }
+    if (c.face === 'light' && S.immuneLight[c.owner] > S.turnNo) {
+      log('——', '绝对防御：翻面被阻止'); return c.face;
+    }
+    if (c.face === 'light') {
+      c.face = 'dark';
+    } else {
+      c.face = 'light';
+      S.revealCount++;
+      queueReveal(i);
+    }
+    fx('flip', i);
+    watchers(i, c);
+    return c.face;
+  }
+
+  function queueReveal(i) {
+    push(function (next) {
+      var c = S.cells[i];
+      if (!c) return next();
+      if (c.noDark && c.noDark >= S.turnNo) return next();
+      var card = CARD(c.cid);
+      if (!card.D || !card.D.f || card.D.tr !== 'reveal') return next();
+      log(c.owner, '【' + card.name + '】暗面触发：' + card.D.n);
+      S.srcCell = i;
+      card.D.f(c.owner, i, function () { S.srcCell = null; next(); });
+    });
+  }
+
+  function watchers(i, c) {
+    for (var k = 0; k < 12; k++) {
+      var w = S.cells[k];
+      if (!w || !w.watcher || w.watcher < S.turnNo) continue;
+      if (adj(k).indexOf(i) >= 0) dmg(w.owner, opp(w.owner), 1);
+    }
+  }
+
+  function runLeave(cid, owner, at, next) {
+    var card = CARD(cid);
+    if (S.recallType && S.recallUntil >= S.turnNo && S.recallOwner === owner &&
+        (card.pos === S.recallType || S.recallType === 'either')) {
+      P_(owner).hand.push(cid);
+      log(owner, '次元咏叹：' + card.name + ' 回手');
+      return next();
+    }
+    if (card.D && card.D.f && card.D.tr === 'leave') {
+      log(owner, '【' + card.name + '】离场触发：' + card.D.n);
+      return card.D.f(owner, at, next);
+    }
+    next();
+  }
+
+  function killCell(i, opt) {
+    opt = opt || {};
+    var c = S.cells[i];
+    if (!c) return;
+    if (c.immune && c.immune > S.turnNo && !opt.force) { log('——', '状态凝固：离场被阻止'); return; }
+    var owner = c.owner, cid = c.cid;
+    S.cells[i] = null;
+    P_(owner).discard.push(cid);
+    fx('leave', i);
+    if (!opt.silent && !opt.noLeave) {
+      push(function (next) { runLeave(cid, owner, i, next); });
+    }
+  }
+
+  function moveCard(from, to) {
+    if (!S.cells[from] || S.cells[to]) return;
+    S.cells[to] = S.cells[from]; S.cells[from] = null;
+    fx('move', to);
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  DAMAGE / HEAL / DRAW
+   * ---------------------------------------------------------------- */
+  function dmg(src, target, n) {
+    var mul = 1;
+    var sc = S.srcCell;
+    if (sc != null && S.cells[sc] && S.cells[sc].dbl >= S.turnNo) mul = 2;
+    dmgRaw(target, n * mul, src);
+  }
+  function dmgRaw(target, n, src) {
+    if (S.over) return;
+    var t = P_(target);
+    t.hp -= n;
+    if (src === 'p' && target === 'e') S.dmgDealt += n;
+    floaters(target, '-' + n, C.red);
+    checkWin();
+  }
+  function loseHp(s, n) {
+    if (S.over) return;
+    P_(s).hp -= n;
+    floaters(s, '-' + n, C.red);
+    if (S.soulHeal[s] >= S.turnNo && s === 'p') { drawCards(s, Math.min(n, 2)); }
+    checkWin();
+  }
+  function heal(s, n) {
+    var t = P_(s);
+    t.hp = Math.min(10, t.hp + n);
+    floaters(s, '+' + n, C.green);
+  }
+
+  function drawCards(s, n) {
+    var t = P_(s);
+    for (var k = 0; k < n; k++) {
+      if (!t.deck.length) { deckOut(); return; }
+      t.hand.push(t.deck.pop());
+      if (s === 'p') S.handFx[t.hand.length - 1] = 0.0001;
+    }
+  }
+
+  function discardP(s, n) {
+    var t = P_(s);
+    var names = [];
+    for (var k = 0; k < n && t.hand.length; k++) {
+      var idx = randInt(t.hand.length);
+      var cid = t.hand.splice(idx, 1)[0];
+      t.discard.push(cid);
+      names.push(CARD(cid).name);
+      if (s === 'p') spawnFlyHand(cid, idx);
+      if (S.soulHeal[s] >= S.turnNo && s === 'p') heal('p', 1);
+    }
+    if (s === 'p' && names.length) {
+      var agg = {}, order = [];
+      names.forEach(function (nm) {
+        if (!agg[nm]) { agg[nm] = 0; order.push(nm); }
+        agg[nm]++;
+      });
+      toast('已弃置：' + order.map(function (nm) {
+        return agg[nm] > 1 ? nm + ' ×' + agg[nm] : nm;
+      }).join('、'));
+    }
+  }
+
+  /* a discarded card arcs from the hand to the discard pile */
+  function spawnFlyHand(cid, handIdx) {
+    var rects = handRects();
+    var r = rects[Math.min(handIdx, rects.length - 1)];
+    var dest = S.logCollapsed ? { x: 46, y: 648 } : { x: 202, y: 500 };
+    S.fly.push({
+      cid: cid, t: 0, dur: 0.62,
+      x0: r ? r.rect.x + r.rect.w / 2 : 640,
+      y0: r ? r.rect.y + 40 : 610,
+      x1: dest.x, y1: dest.y
+    });
+  }
+
+  function deckOut() {
+    if (S.over) return;
+    var a = S.me.hp, b = S.foe.hp;
+    if (a > b) return win('p', '牌库耗尽 · 血量领先');
+    if (b > a) return win('e', '牌库耗尽 · 血量领先');
+    var la = ownCells('p').filter(function (i) { return S.cells[i].face === 'light'; }).length;
+    var lb = ownCells('e').filter(function (i) { return S.cells[i].face === 'light'; }).length;
+    if (la > lb) return win('p', '牌库耗尽 · 明面卡多');
+    if (lb > la) return win('e', '牌库耗尽 · 明面卡多');
+    return win('draw', '牌库耗尽 · 平局');
+  }
+
+  function win(o, reason) {
+    if (S.over) return;
+    S.over = true; S.winner = o; S.winReason = reason || '';
+    S.screen = 'over';
+    log(o, '胜利：' + S.winReason);
+  }
+
+  function checkWin() {
+    if (S.over) return;
+    if (S.me.hp <= 0 && S.foe.hp <= 0) return win('draw', '双方生命归零');
+    if (S.me.hp <= 0) return win('e', '生命归零');
+    if (S.foe.hp <= 0) return win('p', '生命归零');
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  ACTIONS
+   * ---------------------------------------------------------------- */
+  function canAct() {
+    return S.turn === 'p' && S.ap > 0 && !S.over && !S.pending && !S.busy &&
+      !S.paused && !S.qBlock && !S.settings;
+  }
+
+  function doPlace(who, handIdx, cellIdx, face) {
+    var t = P_(who);
+    if (!t.hand.length) return;
+    var cid = t.hand[handIdx];
+    if (cid == null) return;
+    t.hand.splice(handIdx, 1);
+    var card = CARD(cid);
+    face = face || (card.pos === 'either' ? 'light' : card.pos);
+    S.cells[cellIdx] = { cid: cid, owner: who, face: face, uid: ++S.uid };
+    S.ap--; S.stats.played++;
+    fx('place', cellIdx);
+    log(who, '放置【' + card.name + '】' + (face === 'light' ? '（明）' : '（暗）'));
+
+    push(function (next) {
+      var list = adj(cellIdx).filter(function (i) { return !!S.cells[i]; });
+      var k = 0;
+      (function step() {
+        if (S.over || k >= list.length) return next();
+        var tgt = list[k++];
+        if (S.cells[tgt]) {
+          log(who, '连锁翻面');
+          flipCell(tgt);
+          waitThen(0.34 * S.speed, step);
+          return;
+        }
+        step();
+      })();
+    });
+    pump();
+  }
+
+  function doActivate(who, ci) {
+    var c = S.cells[ci];
+    if (!c || c.face !== 'light') return;
+    var card = CARD(c.cid);
+    if (c.noSkill && c.noSkill >= S.turnNo) { toast('该卡牌本回合无法使用明面技能'); return; }
+    if (c.cid === '01-024' && ownCells(who).filter(function (i) { return i !== ci; }).length < 3) {
+      toast('金币不足：需要 3 张其他己方卡'); return;
+    }
+    S.ap--;
+    log(who, '激活【' + card.name + '】' + card.L.n);
+    push(function (next) {
+      S.srcCell = ci;
+      card.L.f(who, ci, function () { S.srcCell = null; next(); });
+    });
+    push(function (next) {
+      var cc = S.cells[ci];
+      if (cc && cc.face === 'light') { cc.face = 'dark'; fx('flip', ci); }
+      next();
+    });
+    pump();
+  }
+
+  function doFlipAction(who, ci) {
+    var c = S.cells[ci];
+    if (!c) return;
+    S.ap--;
+    if (c.face === 'light') {
+      c.face = 'dark';
+      fx('flip', ci);
+      log(who, '翻转【' + CARD(c.cid).name + '】明→暗，造成 1 点伤害');
+      dmgRaw(opp(who), 1, who);
+    } else {
+      c.face = 'light';
+      S.revealCount++;
+      fx('flip', ci);
+      log(who, '翻转【' + CARD(c.cid).name + '】暗→明');
+      queueReveal(ci);
+      pump();
+      return;
+    }
+    pump();
+  }
+
+  function doDiscardDraw(who, ci) {
+    var c = S.cells[ci];
+    if (!c) return;
+    S.ap--;
+    log(who, '弃置换牌：' + CARD(c.cid).name);
+    killCell(ci, { noLeave: true, silent: true });
+    drawCards(who, 1);
+    pump();
+  }
+
+  function doDraw(who) {
+    S.ap--;
+    drawCards(who, 1);
+    log(who, '抽取 1 张卡牌');
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  TURN FLOW
+   * ---------------------------------------------------------------- */
+  function startTurn(who) {
+    S.turn = who;
+    S.turnNo++;
+    S.aiBad = {};
+    if (S.turnNo > 80) { resolveStalemate(); return; }
+    var base = 3;
+    if (S.turnNo === 1) base = 2;
+    S.ap = base + (S.extraAp[who] || 0);
+    S.extraAp[who] = 0;
+    S.bonusAp = 0;
+    S.deltaDouble = null;
+    // clear expired flags
+    for (var i = 0; i < 12; i++) {
+      var c = S.cells[i];
+      if (!c) continue;
+      if (c.noSkill && c.noSkill < S.turnNo) c.noSkill = 0;
+      if (c.noDark && c.noDark < S.turnNo) c.noDark = 0;
+      if (c.immune && c.immune < S.turnNo) c.immune = 0;
+      if (c.watcher && c.watcher < S.turnNo) c.watcher = 0;
+      if (c.seen) c.seen = false;
+    }
+    if (S.recallUntil < S.turnNo) S.recallType = null;
+    S.selHand = -1; S.selCell = -1;
+    S.wantEnd = false;
+    S.logScroll = 0;
+    log(who, '—— 第 ' + S.turnNo + ' 回合 · ' + (who === 'p' ? '你' : 'AI') + '，' + S.ap + ' 次行动 ——');
+    showBanner('第 ' + S.turnNo + ' 回合', (who === 'p' ? '你的回合' : 'AI 回合') + ' · ' + S.ap + ' 次行动');
+    if (who === 'e') { S.aiDelay = 1.25 * S.speed; }
+  }
+
+  function endTurn() {
+    if (S.over) return;
+    var due = S.delayed.filter(function (d) { return d.turnNo <= S.turnNo; });
+    S.delayed = S.delayed.filter(function (d) { return d.turnNo > S.turnNo; });
+    if (due.length) {
+      due.forEach(function (d) {
+        push(function (next) {
+          log('——', '倒计时结算');
+          showBanner('倒计时结算', '延迟效果生效');
+          d.fn();
+          waitThen(0.8 * S.speed, next);
+        });
+      });
+      push(function (next) { nextTurn(); next(); });
+      pump();
+    } else {
+      nextTurn();
+    }
+  }
+
+  /* One clean beat between turns so the switch is visible. */
+  function nextTurn() {
+    if (S.over) return;
+    var nx = opp(S.turn);
+    S.paused = true;
+    showBanner(nx === 'p' ? '你的回合' : 'AI 回合', nx === 'p' ? '轮到你行动' : '对手思考中…');
+    after(0.45 * S.speed, function () {
+      if (S.over) return;
+      S.paused = false;
+      startTurn(nx);
+    });
+  }
+
+  function resolveStalemate() {
+    var a = S.me.hp, b = S.foe.hp;
+    if (a > b) return win('p', '回合上限 · 血量领先');
+    if (b > a) return win('e', '回合上限 · 血量领先');
+    var la = ownCells('p').filter(function (i) { return S.cells[i].face === 'light'; }).length;
+    var lb = ownCells('e').filter(function (i) { return S.cells[i].face === 'light'; }).length;
+    if (la > lb) return win('p', '回合上限 · 明面卡多');
+    if (lb > la) return win('e', '回合上限 · 明面卡多');
+    win('draw', '回合上限 · 平局');
+  }
+
+  function endTurnNow() {
+    if (S.over || S.pending) return;
+    if (S.q.length || S.qBlock || S.paused) return;   // let the animation finish; tick retries
+    if (S.forceTurn) { var f = S.forceTurn; S.forceTurn = null; startTurn(f); return; }
+    endTurn();
+  }
+
+  /* Emergency release: drop queued animations / pauses so the turn can move. */
+  function forceResolve() {
+    S.q.length = 0;
+    S.qBlock = false;
+    S.paused = false;
+    S.timers.length = 0;
+    S.qBlockT = 0;
+    S.pauseT = 0;
+    S.banner = null;
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  AI
+   * ---------------------------------------------------------------- */
+  function enemyTurnStep() {
+    if (S.over || S.screen !== 'battle' || S.settings) return;
+    if (S.pending) return;
+    if (S.q.length) { pump(); return; }
+    if (S.turn !== 'e' || S.paused || S.qBlock) return;
+    if (S.ap <= 0) { endTurnNow(); return; }
+
+    var best = aiBestAction('e');
+    if (!best) { endTurnNow(); return; }
+    execute(best);
+    S.aiDelay = 1.35 * S.speed;
+  }
+
+  function aiBestAction(who) {
+    var t = P_(who), f = P_(opp(who));
+    var acts = [];
+    var lethal = f.hp;
+    var handN = t.hand.length;
+
+    if (t.deck.length) {
+      acts.push({ k: 'draw', score: handN < 2 ? 8.6 : (handN < 4 ? 5.2 : 1.2) });
+    }
+    ownCells(who).forEach(function (ci) {
+      var c = S.cells[ci];
+      if (c.face === 'light') {
+        var card = CARD(c.cid);
+        if (actUsable(card, who)) {
+          var sc = 4.2 + card.pw * 0.4;
+          if (/造成\d点伤害/.test(card.L.t)) sc += 2.0;
+          if (/胜利/.test(card.L.t)) sc += 6;
+          acts.push({ k: 'act', ci: ci, score: sc });
+        }
+        acts.push({ k: 'flipL', ci: ci, score: lethal <= 1 ? 60 : 7.6 });
+      } else {
+        acts.push({ k: 'flipD', ci: ci, score: 3.0 + darkValue(c) });
+      }
+      acts.push({ k: 'disc', ci: ci, score: 1.0 });
+    });
+
+    var empt = emptiesOf(who);
+    t.hand.forEach(function (cid, hi) {
+      var card = CARD(cid);
+      var faces = card.pos === 'either' ? ['light', 'dark'] : [card.pos];
+      faces.forEach(function (face) {
+        empt.forEach(function (ci) {
+          acts.push({ k: 'place', hi: hi, ci: ci, face: face, score: placeScore(who, ci, card, face, lethal) });
+        });
+      });
+    });
+
+    acts = acts.filter(function (a) { return S.aiBad[a.k + a.ci + ':' + a.hi] !== S.turnNo; });
+    acts.sort(function (a, b) { return b.score - a.score; });
+    return acts[0] && acts[0].score > 0 ? acts[0] : null;
+  }
+
+  function actUsable(card, who) {
+    if (card.id === '01-022') return P_(who).hp < 4;
+    if (card.id === '01-024') return ownCells(who).length >= 4;
+    if (card.id === '01-021') return true;
+    return true;
+  }
+
+  function darkValue(c) {
+    var card = CARD(c.cid);
+    if (!card.D || !card.D.f || card.D.tr !== 'reveal') return 0;
+    var tx = card.D.t;
+    var v = 1.2;
+    var m = tx.match(/造成(\d+)点伤害/);
+    if (m) v += parseInt(m[1], 10) * 0.9;
+    if (tx.indexOf('胜利') >= 0) v += 4;
+    return v;
+  }
+
+  function placeScore(who, ci, card, face, lethal) {
+    var s = 6.0 + card.pw * 0.35;
+    adj(ci).forEach(function (n) {
+      var nc = S.cells[n]; if (!nc) return;
+      if (nc.owner === who) {
+        if (nc.face === 'dark') s += 1.0;
+      } else {
+        if (nc.face === 'light') s += 0.6;
+        else s += 0.5;
+      }
+    });
+    if (card.pos === 'either') s += face === 'light' ? 0.6 : 0.2;
+    if (card.id === '01-022' && P_(who).hp < 4) s += 8;
+    if (P_(who).hand.length <= 1) s -= 2.0;
+    void lethal;
+    return s;
+  }
+
+  function boardSig() {
+    var b = '';
+    for (var i = 0; i < 12; i++) {
+      var c = S.cells[i];
+      b += c ? (c.owner + c.face.charAt(0) + c.cid) : '-';
+    }
+    return b + '|' + S.me.hp + ',' + S.foe.hp + '|' + S.me.hand.length + ',' + S.foe.hand.length +
+      '|' + S.me.deck.length + ',' + S.foe.deck.length + '|' + S.me.discard.length + ',' + S.foe.discard.length;
+  }
+
+  function execute(a) {
+    var before = boardSig();
+    if (a.k === 'draw') doDraw(S.turn);
+    else if (a.k === 'act') doActivate(S.turn, a.ci);
+    else if (a.k === 'flipL') doFlipAction(S.turn, a.ci);
+    else if (a.k === 'flipD') doFlipAction(S.turn, a.ci);
+    else if (a.k === 'disc') doDiscardDraw(S.turn, a.ci);
+    else if (a.k === 'place') doPlace(S.turn, a.hi, a.ci, a.face);
+    if (boardSig() === before) {
+      S.aiBad[a.k + '' + a.ci + ':' + a.hi] = S.turnNo;
+    }
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  EFFECT FX
+   * ---------------------------------------------------------------- */
+  function fx(kind, i) {
+    S.anim.push({ k: kind, i: i, t: 0 });
+    if (S.anim.length > 12) S.anim.shift();
+    if (kind === 'flip') pingFx(i, 'flip', 0.42);
+    else if (kind === 'place' || kind === 'move') pingFx(i, 'place', 0.5);
+  }
+  function floaters(s, t, col) {
+    S.floaters.push({ s: s, t: t, col: col, life: 1.7, y: 0 });
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  LAYOUT
+   * ---------------------------------------------------------------- */
+  var L = {
+    bx: 474, bxT: 474, by: 56, cell: 92, gap: 8,
+    railY: 262,
+    handY: 512
+  };
+  function cellX(c) { return L.bx + c * (L.cell + L.gap); }
+  function cellY(r) { return r < 2 ? L.by + r * (L.cell + L.gap) : L.railY + 36 + (r - 2) * (L.cell + L.gap); }
+  function cellRect(i) { var r = (i / 3) | 0, c = i % 3; return { x: cellX(c), y: cellY(r), w: L.cell, h: L.cell }; }
+
+  /* ---------------------------------------------------------------- *
+   *  INPUT
+   * ---------------------------------------------------------------- */
+  var pointer = { x: 0, y: 0 };
+
+  function hit(r, x, y) { return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    var rect = canvas.getBoundingClientRect();
+    var x = (e.clientX - rect.left) / rect.width * W;
+    var y = (e.clientY - rect.top) / rect.height * H;
+    e.preventDefault();
+    onDown(x, y);
+  }, { passive: false });
+
+  canvas.addEventListener('pointermove', function (e) {
+    var rect = canvas.getBoundingClientRect();
+    pointer.x = (e.clientX - rect.left) / rect.width * W;
+    pointer.y = (e.clientY - rect.top) / rect.height * H;
+    if (!S) return;
+    S.hoverCell = -1;
+    S.hoverHand = -1;
+    S.buildHover = null;
+    if (S.screen === 'build') {
+      var rows = poolRows || [];
+      for (var r = 0; r < rows.length; r++) {
+        if (hit(rows[r].rect, pointer.x, pointer.y)) { S.buildHover = rows[r].id; break; }
+      }
+      return;
+    }
+    if (S.screen !== 'battle' || S.settings || S.over) return;
+    for (var i = 0; i < 12; i++) {
+      if (hit(cellRect(i), pointer.x, pointer.y)) { S.hoverCell = i; break; }
+    }
+    var hs = handRects();
+    for (var k = 0; k < hs.length; k++) {
+      if (hit(hs[k].rect, pointer.x, pointer.y)) { S.hoverHand = k; break; }
+    }
+  });
+
+  window.addEventListener('keydown', function (e) {
+    if (!S) return;
+    if (e.key === 'Escape') {
+      if (S.settings) { S.settings = false; }
+      else if (S.screen === 'battle' || S.screen === 'build') { S.settings = true; S.helpOpen = false; }
+      e.preventDefault();
+      return;
+    }
+    if (S.settings) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (S.screen === 'title') { startBattle(makeDeckArray()); e.preventDefault(); return; }
+      if (S.screen === 'over') { startBattle(makeDeckArray()); e.preventDefault(); return; }
+      if (S.screen === 'build') { if (deckCount() !== DECK_SIZE) { toast('卡组必须为 ' + DECK_SIZE + ' 张，当前 ' + deckCount() + ' 张'); e.preventDefault(); return; } startBattle(makeDeckArray()); e.preventDefault(); return; }
+      if (S.screen === 'battle') { if (canAct()) endTurnNow(); e.preventDefault(); return; }
+    }
+    if (S.screen === 'battle') {
+      if (e.key === 'd' || e.key === 'D') { if (canAct() && S.me.deck.length > 0) doDraw('p'); }
+      if (e.key === 'h' || e.key === 'H') S.helpOpen = !S.helpOpen;
+    }
+  });
+
+  function onDown(x, y) {
+    if (!S) return;
+    if (S.settings) return settingsDown(x, y);
+    if (S.msgT > 0) S.msgT = 0;
+
+    if (S.screen === 'title') return titleDown(x, y);
+    if (S.screen === 'build') return buildDown(x, y);
+    if (S.screen === 'over') return overDown(x, y);
+    if (S.screen === 'help') return helpDown(x, y);
+    if (S.screen === 'battle') return battleDown(x, y);
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  TITLE
+   * ---------------------------------------------------------------- */
+  var titleBtns = [
+    { k: 'play', l: '开始对战', x: 500, y: 386, w: 280, h: 54 },
+    { k: 'build', l: '卡组构筑', x: 500, y: 452, w: 280, h: 54 },
+    { k: 'help', l: '规则说明', x: 500, y: 518, w: 280, h: 54 }
+  ];
+
+  function titleDown(x, y) {
+    for (var i = 0; i < titleBtns.length; i++) {
+      var b = titleBtns[i];
+      if (hit(b, x, y)) {
+        if (b.k === 'play') startBattle(makeDeckArray());
+        else if (b.k === 'build') { S.screen = 'build'; }
+        else { S.screen = 'help'; S.back = 'title'; }
+        return;
+      }
+    }
+  }
+
+  function helpDown(x, y) {
+    if (hit({ x: 1000, y: 640, w: 200, h: 44 }, x, y)) S.screen = S.back || 'title';
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  DECK
+   * ---------------------------------------------------------------- */
+  var DECK_KEY = 'zywar_deck_v1';
+  var deck = null;
+  function loadDeck() {
+    if (deck) return deck;
+    var d = null;
+    try {
+      var raw = localStorage.getItem(DECK_KEY);
+      if (raw) d = JSON.parse(raw);
+    } catch (e) { d = null; }
+    if (!d || typeof d !== 'object') {
+      deck = defaultDeckMap();
+      saveDeck();
+      return deck;
+    }
+    deck = d;
+    return deck;
+  }
+  function saveDeck() {
+    try { localStorage.setItem(DECK_KEY, JSON.stringify(deck)); } catch (e) { void e; }
+  }
+  function deckList() {
+    var out = [];
+    for (var k in deck) { for (var i = 0; i < deck[k]; i++) out.push(k); }
+    return out;
+  }
+  function deckCount() { var n = 0; for (var k in deck) n += deck[k]; return n; }
+
+  var DECK_SIZE = 40;
+
+  function makeDeckArray() {
+    var ids = deckList();
+    if (!ids.length) return defaultDeck();
+    var cnt = {};
+    ids.forEach(function (id) { cnt[id] = (cnt[id] || 0) + 1; });
+    var pool = shuffle(CARDS.map(function (c) { return c.id; }));
+    var gi = 0;
+    while (ids.length < DECK_SIZE && gi < 400) {
+      var id = pool[gi % pool.length]; gi++;
+      if ((cnt[id] || 0) >= 4) continue;
+      cnt[id] = (cnt[id] || 0) + 1;
+      ids.push(id);
+    }
+    return shuffle(ids.slice(0, DECK_SIZE));
+  }
+  /* exactly 40 cards, never more than 4 copies of a card */
+  function defaultDeck() {
+    var ids = [];
+    var pool = shuffle(CARDS.map(function (c) { return c.id; }));
+    var i = 0;
+    while (ids.length < DECK_SIZE && i < 400) {
+      var id = pool[i % pool.length]; i++;
+      var n = 0;
+      for (var k = 0; k < ids.length; k++) if (ids[k] === id) n++;
+      if (n >= 4) continue;
+      ids.push(id);
+    }
+    return shuffle(ids.slice(0, DECK_SIZE));
+  }
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) { var j = randInt(i + 1); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  BUILD SCREEN
+   * ---------------------------------------------------------------- */
+  var poolRows = null, deckRows = [];
+  var deckScroll = 0;
+
+  var BP = { x: 24, y: 92, cols: 4, cw: 178, ch: 48, gx: 8, gy: 6 };
+  var BTN = {
+    back: { x: 20, y: 18, w: 120, h: 34 },
+    rand: { x: 24, y: 596, w: 150, h: 46 },
+    clear: { x: 190, y: 596, w: 150, h: 46 },
+    start: { x: 356, y: 596, w: 250, h: 46 }
+  };
+
+  function buildDown(x, y) {
+    if (hit(BTN.back, x, y)) { S.screen = 'title'; return; }
+    if (hit(BTN.start, x, y)) {
+      if (deckCount() !== DECK_SIZE) { toast('卡组必须为 ' + DECK_SIZE + ' 张，当前 ' + deckCount() + ' 张'); return; }
+      saveDeck(); startBattle(makeDeckArray()); return;
+    }
+    if (hit(BTN.clear, x, y)) { deck = {}; saveDeck(); return; }
+    if (hit(BTN.rand, x, y)) { deck = defaultDeckMap(); saveDeck(); deckScroll = 0; return; }
+
+    var rows = poolRows || [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (hit(r.add, x, y)) { addToDeck(r.id); return; }
+      if (hit(r.rect, x, y)) { S.buildSel = r.id; return; }
+    }
+    var drows = deckRowsNow();
+    for (var j = 0; j < drows.length; j++) {
+      var dr = drows[j];
+      if (hit(dr.del, x, y)) { removeFromDeck(dr.id); return; }
+      if (hit(dr.rect, x, y)) { S.buildSel = dr.id; return; }
+    }
+  }
+
+  canvas.addEventListener('wheel', function (e) {
+    if (!S) return;
+    if (S.screen === 'build') {
+      var maxScroll = Math.max(0, deckIdsNow().length * 30 - 348);
+      deckScroll = Math.max(0, Math.min(maxScroll, deckScroll + (e.deltaY > 0 ? 30 : -30)));
+      e.preventDefault();
+      return;
+    }
+    if (S.screen === 'battle' && !S.settings) {
+      var maxS = Math.max(0, S.log.length - 13);
+      S.logScroll = Math.max(0, Math.min(maxS, S.logScroll + (e.deltaY > 0 ? -1 : 1)));
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  function defaultDeckMap() {
+    var d = {};
+    var ids = defaultDeck();
+    ids.forEach(function (id) { d[id] = (d[id] || 0) + 1; });
+    return d;
+  }
+
+  function addToDeck(id) {
+    deck = loadDeck();
+    var n = deck[id] || 0;
+    if (n >= 4) { toast('同名牌最多 4 张'); return; }
+    if (deckCount() >= DECK_SIZE) { toast('卡组已满（' + DECK_SIZE + ' 张）'); return; }
+    deck[id] = n + 1; saveDeck();
+  }
+  function removeFromDeck(id) {
+    deck = loadDeck();
+    var n = deck[id] || 0;
+    if (n <= 0) return;
+    if (n === 1) delete deck[id]; else deck[id] = n - 1;
+    saveDeck();
+  }
+
+  function deckIdsNow() {
+    var ids = [];
+    for (var k in deck) ids.push(k);
+    ids.sort(function (a, b) { return a < b ? -1 : 1; });
+    return ids;
+  }
+  function deckRowsNow() {
+    var out = [], ids = deckIdsNow();
+    var base = 352 - deckScroll;
+    ids.forEach(function (id, i) {
+      var y = base + i * 30;
+      if (y < 344 || y > 662) return;
+      out.push({ id: id, rect: { x: 812, y: y, w: 190, h: 26 },
+        del: { x: 1196, y: y, w: 28, h: 24 } });
+    });
+    return out;
+  }
+
+  function buildRows() {
+    poolRows = [];
+    CARDS.forEach(function (c, i) {
+      var col = i % BP.cols, row = (i / BP.cols) | 0;
+      var x = BP.x + col * (BP.cw + BP.gx), y = BP.y + row * (BP.ch + BP.gy);
+      poolRows.push({ id: c.id, rect: { x: x, y: y, w: BP.cw - 42, h: BP.ch },
+        add: { x: x + BP.cw - 38, y: y + 8, w: 30, h: BP.ch - 16 } });
+    });
+    deckRows = deckRowsNow();
+  }
+  var deckRows = [];
+
+  /* ---------------------------------------------------------------- *
+   *  BATTLE
+   * ---------------------------------------------------------------- */
+  function startBattle(ids) {
+    /* Defensive: always hand a real card array to the battle, even when the
+     * player never opened 卡组构筑 (or the saved deck was emptied). */
+    if (!ids || typeof ids.slice !== 'function' || ids.length < 15) ids = makeDeckArray();
+    if (ids.length < 15) {
+      var pad = makeDeckArray();
+      ids = ids.slice();
+      while (ids.length < 20 && pad.length) ids.push(pad[ids.length % pad.length]);
+    }
+
+    var st = newState();
+    st.screen = 'battle';
+    st.logCollapsed = false;
+    S = st;
+    L.bxT = 474; L.bx = 474;
+    var cards = ids.slice();
+    shuffle(cards);
+    S.me.deck = cards.slice();
+    var aiDeck = shuffle(defaultDeck());
+    S.foe.deck = aiDeck;
+    for (var i = 0; i < 4; i++) { if (S.me.deck.length) S.me.hand.push(S.me.deck.pop()); }
+    for (var j = 0; j < 4; j++) { if (S.foe.deck.length) S.foe.hand.push(S.foe.deck.pop()); }
+    S.turnNo = 0;
+    startTurn('p');
+    S.turnNo = 1;
+    S.ap = 2;
+    S.log = [];
+    log('p', '第 1 回合 · 你先手，本回合 2 次行动');
+  }
+
+  function battleDown(x, y) {
+    if (S.settings) return settingsDown(x, y);
+    if (S.over) return;
+    if (S.pending) return pendingDown(x, y);
+
+    // settings (single top-right button)
+    if (hit({ x: 1188, y: 8, w: 84, h: 26 }, x, y)) { S.settings = true; return; }
+
+    if (S.helpOpen) {
+      if (hit({ x: 420, y: 600, w: 440, h: 48 }, x, y)) S.helpOpen = false;
+      return;
+    }
+
+    // battle log fold / unfold
+    if (S.logCollapsed) {
+      if (hit({ x: 12, y: 56, w: 34, h: 150 }, x, y)) { S.logCollapsed = false; L.bxT = 474; return; }
+    } else {
+      if (hit({ x: 236, y: 61, w: 68, h: 20 }, x, y)) { S.logCollapsed = true; L.bxT = 300; return; }
+    }
+
+    // action buttons
+    if (hit({ x: 786, y: 326, w: 286, h: 44 }, x, y)) {
+      if (canAct() && S.me.deck.length > 0) doDraw('p');
+      else toast(S.turn !== 'p' ? '不是你的回合' : '行动力不足，无法抽牌');
+      return;
+    }
+    if (hit({ x: 786, y: 380, w: 286, h: 44 }, x, y)) {
+      if (S.turn !== 'p' || S.pending) return;
+      if (S.wantEnd) forceResolve();          // 第二次点击 = 强制结束
+      S.wantEnd = true;
+      endTurnNow();
+      return;
+    }
+
+    // hand cards
+    var hand = handRects();
+    for (var i = 0; i < hand.length; i++) {
+      if (hit(hand[i].rect, x, y)) {
+        S.selHand = S.selHand === i ? -1 : i;
+        S.selCell = -1;
+        return;
+      }
+    }
+
+    // board cells
+    for (var ci = 0; ci < 12; ci++) {
+      var r = cellRect(ci);
+      if (!hit(r, x, y)) continue;
+      var c = S.cells[ci];
+      if (S.selHand >= 0 && !c && isMyRow(ci, 'p')) {
+        var cid = S.me.hand[S.selHand];
+        if (cid) {
+          if (!canAct()) { toast('行动力不足，无法放置'); return; }
+          var card = CARD(cid);
+          if (card.pos === 'either') { S.pending = { facePick: { hi: S.selHand, ci: ci } }; return; }
+          doPlace('p', S.selHand, ci, card.pos);
+          S.selHand = -1;
+        }
+        return;
+      }
+      if (c && c.owner === 'p') { S.selCell = S.selCell === ci ? -1 : ci; S.selHand = -1; return; }
+    }
+  }
+
+  function pendingDown(x, y) {
+    var p = S.pending;
+    if (p.facePick) {
+      if (hit({ x: 640, y: 330, w: 150, h: 40 }, x, y)) { doPlace('p', p.facePick.hi, p.facePick.ci, 'light'); S.pending = null; S.selHand = -1; return; }
+      if (hit({ x: 800, y: 330, w: 150, h: 40 }, x, y)) { doPlace('p', p.facePick.hi, p.facePick.ci, 'dark'); S.pending = null; S.selHand = -1; return; }
+      if (hit({ x: 960, y: 330, w: 90, h: 40 }, x, y)) { S.pending = null; return; }
+      return;
+    }
+    if (p.choice) {
+      var opts = p.choice.opts, y0 = 330;
+      for (var i = 0; i < opts.length; i++) {
+        var r = { x: 640, y: y0 + i * 50, w: 240, h: 40 };
+        if (hit(r, x, y)) { var cb = p.choice.cb, v = opts[i].v; S.pending = null; cb(v); pump(); return; }
+      }
+      return;
+    }
+    if (p.peek) {
+      var n = p.peek.length;
+      for (var k = 0; k < n; k++) {
+        var stand = 760 - (n * 96) / 2 + k * 96;
+        if (hit({ x: stand, y: 336, w: 84, h: 118 }, x, y)) {
+          var cb2 = p.cb; var idx = k; S.peek = null; cb2(idx); pump(); return;
+        }
+      }
+      if (hit({ x: 690, y: 466, w: 140, h: 32 }, x, y)) { var cb3 = p.cb; S.peek = null; cb3(-1); pump(); return; }
+      return;
+    }
+    if (p.spec) {
+      // board pick
+      for (var ci = 0; ci < 12; ci++) {
+        if (p.spec.pool.indexOf(ci) < 0) continue;
+        var rc = cellRect(ci);
+        if (!hit(rc, x, y)) continue;
+        var idx2 = p.chosen.indexOf(ci);
+        if (idx2 >= 0) { p.chosen.splice(idx2, 1); return; }
+        if (p.chosen.length >= p.spec.max) return;
+        p.chosen.push(ci);
+        if (p.chosen.length >= p.spec.max && p.spec.min === p.spec.max) confirmPending();
+        return;
+      }
+      if (hit({ x: 700, y: 640, w: 200, h: 44 }, x, y)) { confirmPending(); return; }
+    }
+  }
+
+  function confirmPending() {
+    var p = S.pending;
+    if (!p) return;
+    if (p.spec) {
+      var need = (p.spec.min || 0) - p.chosen.length;
+      if (need > 0) {
+        var extra = p.spec.pool.filter(function (i) { return p.chosen.indexOf(i) < 0; }).slice(0, need);
+        p.chosen = p.chosen.concat(extra);
+      }
+      var cb = p.cb, sel = p.chosen.slice();
+      S.pending = null; cb(sel); pump();
+      return;
+    }
+    if (p.choice) {
+      var opts = p.choice.opts, best = 0;
+      for (var i = 1; i < opts.length; i++) if (opts[i].v === 'h' && P_(p.choice.o).hp <= 2) best = i;
+      var cb2 = p.choice.cb, v = opts[best].v;
+      S.pending = null; cb2(v); pump();
+      return;
+    }
+    if (p.peek) {
+      var take = p.peek, bestI = 0;
+      for (var k = 1; k < take.length; k++) if (CARD(take[k]).pw > CARD(take[bestI]).pw) bestI = k;
+      var cb3 = p.cb;
+      S.peek = null; S.pending = null; cb3(bestI); pump();
+      return;
+    }
+    if (p.facePick) {
+      var fp = p.facePick;
+      S.pending = null;
+      doPlace('p', fp.hi, fp.ci, 'light');
+      return;
+    }
+  }
+
+  function handRects() {
+    var out = [];
+    var n = S.me.hand.length;
+    if (!n) return out;
+    var cw = 88, ch = 118, gap = 6;
+    var totalW = n * (cw + gap) - gap;
+    var maxW = 800;
+    var step = cw + gap;
+    if (totalW > maxW) step = (maxW - cw) / Math.max(1, n - 1);
+    var w = n === 1 ? cw : Math.min(cw + gap, step);
+    var startX = 200 + (900 - (step * (n - 1) + cw)) / 2;
+    var y = 566;
+    for (var i = 0; i < n; i++) {
+      var x = startX + i * step;
+      out.push({ rect: { x: x, y: y + (S.selHand === i ? -10 : 0), w: Math.min(cw, w), h: ch } });
+    }
+    return out;
+  }
+
+  function overDown(x, y) {
+    if (hit({ x: 520, y: 430, w: 240, h: 50 }, x, y)) { S.screen = 'title'; S.over = false; S.pending = null; return; }
+    if (hit({ x: 520, y: 492, w: 240, h: 50 }, x, y)) { startBattle(makeDeckArray()); return; }
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  DRAW
+   * ---------------------------------------------------------------- */
+  function drawPixelBack(x, y, w, h) {
+    box(x, y, w, h, '#1a1330', C.violetD);
+    ctx.strokeStyle = '#2a1f4a'; ctx.lineWidth = 1;
+    for (var i = 6; i < w + h; i += 8) {
+      ctx.beginPath();
+      ctx.moveTo(x + Math.max(0, i - h), y + Math.min(h, i));
+      ctx.lineTo(x + Math.min(w, i), y + Math.max(0, i - w));
+      ctx.stroke();
+    }
+    txt('?', x + w / 2, y + h / 2 + 9, Math.min(26, h / 2), '#5b4390', 'center', 'bold');
+  }
+
+  function drawCard(x, y, w, h, cid, face, hidden, small) {
+    var card = CARD(cid);
+    var isLight = face === 'light';
+    var base = isLight ? '#241d16' : '#1a1428';
+    var edge = isLight ? C.gold : C.violet;
+    var edgeD = isLight ? C.goldD : C.violetD;
+    if (hidden) { drawPixelBack(x, y, w, h); return; }
+
+    /* 放置标识色：金=必明面 紫=必暗面 青=明暗自选 */
+    var mkCol = card.pos === 'light' ? C.gold : (card.pos === 'dark' ? C.violet : C.cyan);
+    var mkTxt = card.pos === 'light' ? '明' : (card.pos === 'dark' ? '暗' : '皆');
+    var mkSub = card.pos === 'light' ? '必明' : (card.pos === 'dark' ? '必暗' : '皆可');
+
+    box(x, y, w, h, base, edgeD, 2);
+    px(x, y, w, 3, edge);
+    // name band
+    px(x, y + 3, w, 18, isLight ? '#3a2c16' : '#2a1f45');
+    var nm = card.name;
+    var fs = nm.length >= 5 ? 9.5 : (nm.length >= 4 ? 11.5 : 12.5);
+    var avail = w - 30;
+    txt(nm, x + avail / 2 + 1, y + 16.5, fs, isLight ? '#f0d89a' : '#c9b0f0', 'center', 'bold');
+
+    // 放置标识：左侧竖条（强化"皆可"辨识）
+    px(x + 3, y + 22, 3, h - 42, mkCol);
+
+    // body glyph
+    var cx = x + w / 2 + 3, cy = y + 3 + 18 + (h - 21) / 2 - 4;
+    ctx.globalAlpha = 0.5;
+    var gs = Math.min(w, h) * 0.28;
+    ctx.fillStyle = isLight ? C.gold : C.violet;
+    if (isLight) {
+      ctx.fillRect(cx - gs / 2, cy - gs / 2, gs, gs);
+      px(cx - 3, cy - 3, 6, 6, '#241d16');
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - gs / 2); ctx.lineTo(cx + gs / 2, cy);
+      ctx.lineTo(cx, cy + gs / 2); ctx.lineTo(cx - gs / 2, cy);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    /* 右上角徽标：明 / 暗 / 皆 —— 高对比底色 + 深色字 */
+    var bwid = 24, bhei = 17;
+    box(x + w - bwid - 2, y + 2, bwid, bhei, mkCol, '#0d0b14', 1);
+    txt(mkTxt, x + w - bwid / 2 - 2, y + 15, 11.5, '#12100a', 'center', 'bold');
+
+    // 小字说明（卡面足够大时才画）
+    if (h >= 60) txt(mkSub, x + 9, y + h - 26, 8.5, mkCol, 'left', 'bold');
+
+    // skill name
+    if (!small) {
+      var sn = isLight ? card.L.n : card.D.n;
+      px(x + 3, y + h - 22, w - 6, 16, '#0e0c18');
+      txt(sn, x + w / 2, y + h - 10, 10, isLight ? '#e8cf95' : '#b79ce6', 'center');
+      if (card.pos === 'either') {
+        box(x + 3, y + 3, 16, 16, C.cyan, null, 0);
+        txt('自', x + 11, y + 15, 9, '#062a2a', 'center', 'bold');
+      }
+    }
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    px(0, 0, W, H, C.bg);
+    if (!S) S = newState();
+
+    if (S.screen === 'title') drawTitle();
+    else if (S.screen === 'build') drawBuild();
+    else if (S.screen === 'help') drawHelp();
+    else if (S.screen === 'over') { drawBattle(); drawOver(); }
+    else drawBattle();
+
+    if (S.screen === 'battle' && !S.over) { drawFly(); drawTooltip(); }
+    if (S.settings) drawSettings();
+
+    if (S.msgT > 0) {
+      var a = Math.min(1, S.msgT * 1.6);
+      ctx.globalAlpha = a;
+      box(400, 494, 480, 40, '#0a0a14f2', C.gold, 2);
+      txt(S.msg, 640, 520, 15, C.text, 'center', 'bold');
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawTitle() {
+    // bg pattern
+    for (var i = 0; i < 12; i++) {
+      px(0, i * 60, W, 1, '#12122a');
+    }
+    for (var k = 0; k < 40; k++) {
+      var x = (k * 137) % W, y = (k * 233) % H;
+      px(x, y, 2, 2, k % 5 === 0 ? '#2a2050' : '#151528');
+    }
+    // deck art
+    var t = (performance.now() / 1000);
+    for (var d = 0; d < 3; d++) {
+      var ox = 640 + Math.sin(t * 0.6 + d) * 6 - 60;
+      drawCard(ox - 120 + d * 8, 130 + d * 6, 84, 116, CARDS[14 + d * 5].id, d % 2 ? 'dark' : 'light', false, true);
+    }
+    txt('终 焉 战 争', 640, 330, 62, C.text, 'center', 'bold');
+    txt('明暗终焉 · 像素卡牌对决', 640, 362, 17, C.dim, 'center');
+    titleBtns.forEach(function (b) {
+      var hov = hit(b, pointer.x, pointer.y);
+      box(b.x, b.y, b.w, b.h, hov ? '#22224a' : '#181830', hov ? C.gold : C.line2, 2);
+      txt(b.l, b.x + b.w / 2, b.y + 34, 20, hov ? C.gold : C.text, 'center', 'bold');
+    });
+    txt('34 张卡牌 · 3×4 明暗棋盘 · 每回合 3 次行动', 640, 668, 13, C.faint, 'center');
+    txt('SHIFT', 20, 20, 10, '#1a1a30', 'left');
+  }
+
+  function drawHelp() {
+    px(0, 0, W, H, '#08080f');
+    box(120, 30, 1040, 620, C.panel, C.line2, 2);
+    txt('规则速览 ·《终焉战争》', 152, 74, 24, C.gold, 'left', 'bold');
+    var lines = [
+      '1. 棋盘 3 列 × 4 行：上方 2 行为 AI 区域，下方 2 行为你的区域。',
+      '2. 卡牌双面：明面 = 主动技能；暗面 = 触发效果（由暗翻明 / 离场时触发）。',
+      '3. 每回合 3 次行动（先手第一回合 2 次）。每次行动消耗 1 点行动力。',
+      '4. 行动：① 放置卡牌 ② 激活明面技能（随后翻面）③ 弃置换牌（弃场上1张+抽1张，不触发离场）',
+      '        ④ 抽取卡牌 ⑤ 翻转：明→暗 造成 1 点伤害；暗→明 触发暗面效果。',
+      '5. 放置时，十字相邻 4 格强制翻面并连锁结算；由效果引发的翻面不再连锁相邻。',
+      '6. 生命 10 点，上限 10。胜负优先级：生命归零 > 特殊胜利 > 牌库耗尽。',
+      '7. 牌库耗尽：血量多者胜 → 相同则场上明面卡多者胜 → 仍相同为平局。',
+      '8. 暗面卡对对手保密（AI 的暗面板显示为卡背）。',
+      '',
+      '本作说明（简化）：弃置手牌 / 先知看牌等「选择手牌」类操作由系统自动挑选，',
+      '其余效果与《说明书》一致。次元歌姬的「相位偏移」仅作提示，无实机影响。',
+      '保护性对局上限：若进行到第 80 回合仍未分胜负，按血量 → 明面卡数结算。'
+    ];
+    lines.forEach(function (s, i) {
+      txt(s, 152, 122 + i * 30, 15, i >= 10 ? C.dim : C.text, 'left');
+    });
+    box(1000, 640, 200, 44, '#1c1c33', C.line2, 2);
+    txt('返回', 1100, 668, 18, C.text, 'center');
+  }
+
+  function drawBuild() {
+    px(0, 0, W, H, '#08080f');
+    for (var g = 0; g < 12; g++) px(0, g * 60, W, 1, '#0c0c16');
+    // header
+    px(0, 0, W, 60, C.panel);
+    px(0, 60, W, 2, C.line2);
+    box(BTN.back.x, BTN.back.y, BTN.back.w, BTN.back.h, '#1c1c33', C.line2, 2);
+    txt('‹ 返回', BTN.back.x + 60, BTN.back.y + 23, 15, C.text, 'center');
+    txt('卡组构筑 · 第一弹「终焉朝暮」', 158, 40, 21, C.gold, 'left', 'bold');
+    txt('同名牌 ≤ 4 张 · 卡组必须正好 40 张才能开战', 600, 40, 13, C.dim, 'left');
+    txt(deckCount() + ' / 40 张', 1060, 42, 18, deckCount() === DECK_SIZE ? C.green : C.red, 'left', 'bold');
+
+    txt('卡池 34 张 · 点击「+」加入', 24, 82, 12, C.dim, 'left');
+
+    var rows = poolRows || [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var card = CARD(r.id);
+      var sel = S.buildSel === r.id;
+      var hovRow = S.buildHover === r.id;
+      var cnt = deck[r.id] || 0;
+      box(r.rect.x, r.rect.y, r.rect.w, r.rect.h,
+        sel ? '#2a2440' : (hovRow ? '#1e1e33' : '#131320'),
+        sel ? C.gold : (hovRow ? '#8a7a3a' : '#232338'), sel ? 3 : 2);
+      var dot = card.pos === 'light' ? C.gold : (card.pos === 'dark' ? C.violet : C.cyan);
+      px(r.rect.x + 7, r.rect.y + 13, 6, 22, dot);
+      txt(card.name, r.rect.x + 20, r.rect.y + 30, 15, sel || hovRow ? '#fff2cf' : C.text, 'left');
+      if (cnt) txt('×' + cnt, r.rect.x + 112, r.rect.y + 30, 12, C.gold, 'left', 'bold');
+      box(r.add.x, r.add.y, r.add.w, r.add.h, '#1f3a28', C.green, 1);
+      txt('+', r.add.x + r.add.w / 2, r.add.y + 23, 18, C.green, 'center', 'bold');
+    }
+
+    // footer buttons
+    box(BTN.rand.x, BTN.rand.y, BTN.rand.w, BTN.rand.h, '#1c1c33', C.line2, 2);
+    txt('随机卡组', BTN.rand.x + BTN.rand.w / 2, BTN.rand.y + 29, 15, C.text, 'center');
+    box(BTN.clear.x, BTN.clear.y, BTN.clear.w, BTN.clear.h, '#2a1a1e', C.red, 2);
+    txt('清空卡组', BTN.clear.x + BTN.clear.w / 2, BTN.clear.y + 29, 15, C.text, 'center');
+    var ok = deckCount() === DECK_SIZE;
+    box(BTN.start.x, BTN.start.y, BTN.start.w, BTN.start.h, ok ? '#1f3a25' : '#1a1a26', ok ? C.green : C.line, 2);
+    txt('开始对战 ›', BTN.start.x + BTN.start.w / 2, BTN.start.y + 30, 18, ok ? C.green : C.dim, 'center', 'bold');
+    txt('提示：点「随机卡组」可一键生成 40 张合法卡组', 24, 672, 11, C.faint, 'left');
+
+    // ---- right: detail
+    box(800, 70, 460, 236, C.panel, C.line2, 2);
+    var dc = S.buildSel ? CARD(S.buildSel) : null;
+    if (!dc) {
+      txt('选择任意卡牌查看详情', 1030, 178, 14, C.faint, 'center');
+      txt('本作按《说明书》：卡牌本身无攻防', 1030, 208, 11, C.faint, 'center');
+      txt('「费用」即每次行动消耗 1 点行动力', 1030, 226, 11, C.faint, 'center');
+    } else {
+      txt(dc.name, 816, 102, 20, C.gold, 'left', 'bold');
+      txt(dc.id, 1250, 102, 12, C.faint, 'right');
+      var posTxt = dc.pos === 'light' ? '放置：必须明面' : (dc.pos === 'dark' ? '放置：必须暗面' : '放置：明暗自选');
+      txt(posTxt, 816, 126, 12, C.cyan, 'left');
+      txt('行动消耗 1 · 威力 ' + dc.pw, 1250, 126, 12, C.dim, 'right');
+      var yy = 150;
+      txt('明面技能 · ' + dc.L.n, 816, yy, 13, C.gold, 'left', 'bold');
+      var ll = wrap(dc.L.t, 428, 11);
+      ll.slice(0, 3).forEach(function (s, i) { txt(s, 816, yy + 18 + i * 15, 11, C.text, 'left'); });
+      yy += 20 + Math.min(3, ll.length) * 15 + 8;
+      txt('暗面效果 · ' + dc.D.n, 816, yy, 13, C.violet, 'left', 'bold');
+      wrap(dc.D.t, 428, 11).slice(0, 3).forEach(function (s, i) { txt(s, 816, yy + 18 + i * 15, 11, C.text, 'left'); });
+    }
+
+    // ---- right: deck
+    box(800, 316, 460, 378, C.panel, C.line2, 2);
+    txt('当前卡组 ' + deckCount() + ' 张', 816, 342, 13, C.dim, 'left');
+    txt('滚轮翻页', 1244, 342, 11, C.faint, 'right');
+    var drows = deckRowsNow();
+    for (var j = 0; j < drows.length; j++) {
+      var dr = drows[j];
+      var c2 = CARD(dr.id);
+      var s2 = S.buildSel === dr.id;
+      box(dr.rect.x, dr.rect.y, dr.rect.w, dr.rect.h, s2 ? '#2a2440' : '#101019', s2 ? C.gold : '#1b1b2b', 1);
+      txt(c2.name, dr.rect.x + 8, dr.rect.y + 18, 13, C.text, 'left');
+      txt('×' + deck[dr.id], dr.rect.x + 140, dr.rect.y + 18, 12, C.gold, 'left');
+      box(dr.del.x, dr.del.y, dr.del.w, dr.del.h, '#3a1f22', C.red, 1);
+      txt('−', dr.del.x + dr.del.w / 2, dr.del.y + 18, 16, C.red, 'center', 'bold');
+    }
+    if (!drows.length) txt('卡组为空，点左侧「+」或「随机卡组」', 1030, 500, 12, C.faint, 'center');
+  }
+
+  function drawBattle() {
+    // background grid
+    for (var g = 0; g < 8; g++) px(0, g * 90, W, 1, '#101020');
+
+    // ---- top bar
+    px(0, 0, W, 40, '#0d0d18');
+    px(0, 40, W, 2, '#22223a');
+    txt('AI', 24, 28, 16, C.violet, 'left', 'bold');
+    for (var i = 0; i < 10; i++) {
+      px(64 + i * 14, 18, 10, 10, i < S.foe.hp ? C.red : '#2a1a20');
+    }
+    txt(S.foe.hp + '/10', 210, 28, 13, C.dim, 'left');
+    txt('手牌 ' + S.foe.hand.length, 270, 28, 13, C.dim, 'left');
+    txt('牌堆 ' + S.foe.deck.length, 350, 28, 13, C.dim, 'left');
+    txt('弃牌 ' + S.foe.discard.length, 430, 28, 13, C.dim, 'left');
+    txt('第 ' + S.turnNo + ' 回合 · ' + (S.turn === 'p' ? '你的回合' : 'AI 回合'), 640, 28, 15,
+      S.turn === 'p' ? C.gold : C.violet, 'center', 'bold');
+
+    box(1188, 8, 84, 26, '#181828', C.line, 1);
+    txt('设置', 1230, 26, 12, C.dim, 'center');
+
+    // ---- board
+    for (var ci = 0; ci < 12; ci++) drawCell(ci);
+
+    // ---- center rail
+    var ry = L.railY + 2;
+    px(L.bx - 8, ry, 300, 32, '#0e0e1c');
+    px(L.bx - 8, ry, 300, 1, '#232340');
+    txt('行动力', L.bx + 4, ry + 22, 13, C.dim, 'left');
+    for (var a = 0; a < 5; a++) {
+      var on = a < S.ap;
+      box(L.bx + 66 + a * 22, ry + 8, 16, 16, on ? C.gold : '#1d1d30', on ? '#fff0c0' : '#2a2a44', 1);
+      if (on) px(L.bx + 70 + a * 22, ry + 12, 8, 8, '#5a4510');
+    }
+    txt(S.ap + '/' + (S.turnNo === 1 && S.turn === 'p' ? 2 : 3), L.bx + 182, ry + 22, 13, C.gold, 'left', 'bold');
+    txt('回合 ' + S.turnNo, L.bx + 222, ry + 22, 14, C.text, 'left', 'bold');
+
+    // ---- action buttons (right column)
+    if (!S.over) {
+      var canEnd = S.turn === 'p' && !S.pending;
+      var draws = Math.min(S.ap, S.me.deck.length);
+      var canDraw = canAct() && draws > 0;
+      btn(786, 326, 286, 44, draws > 0 ? '抽牌 · 可抽 ' + draws + ' 次' : '抽牌 · 行动力不足',
+        canDraw, canDraw ? C.cyan : C.line, '#12303a', '#0f1620');
+      btn(786, 380, 286, 44, S.wantEnd ? '结算中… 再次点击强制结束' : '结束回合',
+        canEnd, canEnd ? C.gold : C.line, '#33280f', '#12121c');
+
+      txt(S.turn === 'p' ? '你的回合 · 请行动' : 'AI 行动中…', 786, 448, 14,
+        S.turn === 'p' ? C.gold : C.violet, 'left', 'bold');
+      txt('你的牌堆 ' + S.me.deck.length + ' · 弃牌 ' + S.me.discard.length, 786, 470, 12, C.dim, 'left');
+      txt('AI 牌堆 ' + S.foe.deck.length + ' · 手牌 ' + S.foe.hand.length, 786, 490, 12, C.dim, 'left');
+      txt('ESC 设置 · H 规则 · D 抽牌', 786, 516, 11, C.faint, 'left');
+      txt('角标 明 / 暗 / 皆 = 放置要求', 786, 536, 10.5, C.faint, 'left');
+    }
+
+    // ---- hand
+    drawHand();
+
+    // ---- player bar
+    px(0, 694, W, 26, '#0d0d18');
+    txt('你', 24, 713, 14, C.gold, 'left', 'bold');
+    for (var h2 = 0; h2 < 10; h2++) px(58 + h2 * 14, 702, 10, 12, h2 < S.me.hp ? C.green : '#1a2a20');
+    txt(S.me.hp + '/10', 210, 714, 13, C.dim, 'left');
+    txt('手牌 ' + S.me.hand.length, 270, 714, 13, C.dim, 'left');
+    txt('牌堆 ' + S.me.deck.length, 350, 714, 13, C.dim, 'left');
+    txt('弃牌 ' + S.me.discard.length, 430, 714, 13, C.dim, 'left');
+    txt('已造成伤害 ' + S.dmgDealt, 900, 714, 13, C.dim, 'left');
+
+    // ---- left column: battle log (collapsible, clipped, scrollable)
+    if (!S.logCollapsed) {
+      box(12, 56, 360, 400, '#12121e', '#2c2c48', 2);
+      px(12, 56, 360, 30, '#1b1b30');
+      px(12, 86, 360, 2, '#2c2c48');
+      txt('战报', 28, 78, 14, C.gold, 'left', 'bold');
+      txt('第 ' + S.turnNo + ' 回合', 352, 78, 11, C.dim, 'right');
+      var cbx = { x: 236, y: 61, w: 68, h: 20 };
+      var cbHov = hit(cbx, pointer.x, pointer.y);
+      box(cbx.x, cbx.y, cbx.w, cbx.h, cbHov ? '#2a2a44' : '#20203a', cbHov ? C.gold : '#3a3a58', 1);
+      txt('收起 ◀', cbx.x + cbx.w / 2, cbx.y + 15, 11, cbHov ? C.gold : C.dim, 'center', 'bold');
+
+      var maxLines = 13;
+      var total = S.log.length;
+      var endIdx = Math.max(0, total - S.logScroll);
+      var startIdx = Math.max(0, endIdx - maxLines);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(14, 92, 356, 358);
+      ctx.clip();
+      for (var li = startIdx; li < endIdx; li++) {
+        var e = S.log[li];
+        var y = 110 + (li - startIdx) * 26;
+        txt(ellipsis(e.m, 330, 12.5), 28, y, 12.5,
+          e.s === 'p' ? '#e0c489' : (e.s === 'e' ? '#b49ae0' : '#8a88a8'), 'left');
+      }
+      ctx.restore();
+      if (S.logScroll > 0) txt('▲ 已上翻 ' + S.logScroll + ' 条（滚轮恢复）', 352, 446, 10, C.faint, 'right');
+
+      // ---- piles panel
+      box(12, 464, 360, 84, '#12121e', '#2c2c48', 2);
+      txt('牌堆', 26, 486, 11, C.dim, 'left');
+      txt('你 ' + S.me.deck.length, 26, 510, 15, C.text, 'left', 'bold');
+      txt('AI ' + S.foe.deck.length, 100, 510, 15, C.dim, 'left');
+      txt('弃牌', 190, 486, 11, C.dim, 'left');
+      txt('你 ' + S.me.discard.length, 190, 510, 15, C.text, 'left', 'bold');
+      txt('AI ' + S.foe.discard.length, 264, 510, 15, C.dim, 'left');
+      txt('手牌  你 ' + S.me.hand.length + '  ·  AI ' + S.foe.hand.length, 26, 536, 12, C.text, 'left');
+    } else {
+      var tab = { x: 12, y: 56, w: 34, h: 150 };
+      var tabHov = hit(tab, pointer.x, pointer.y);
+      box(tab.x, tab.y, tab.w, tab.h, tabHov ? '#1f1f36' : '#12121e', tabHov ? C.gold : '#2c2c48', 2);
+      ctx.save(); ctx.translate(29, 192); ctx.rotate(-Math.PI / 2);
+      txt('战报 ▶ 展开', 0, 0, 12, tabHov ? C.gold : C.dim, 'left', 'bold');
+      ctx.restore();
+    }
+
+    // ---- board ownership labels
+    ctx.save(); ctx.translate(L.bx - 36, 130); ctx.rotate(-Math.PI / 2);
+    txt('AI 区域', 0, 0, 13, C.violet, 'center', 'bold'); ctx.restore();
+    ctx.save(); ctx.translate(L.bx - 36, 400); ctx.rotate(-Math.PI / 2);
+    txt('你的区域', 0, 0, 13, C.gold, 'center', 'bold'); ctx.restore();
+
+    txt('金框 = 明面　紫框 = 暗面　青 = 明暗自选', L.bx, 508, 10.5, C.faint, 'left');
+
+    // ---- right panel: selection
+    if (!S.over) drawSelection();
+
+    if (S.pending) drawPending();
+    if (S.helpOpen) drawBattleHelp();
+  }
+
+  function drawCell(i) {
+    var r = cellRect(i);
+    var c = S.cells[i];
+    var row = (i / 3) | 0;
+    var mine = row >= 2;
+    var sel = S.selCell === i;
+    var placeable = S.selHand >= 0 && !c && mine;
+    var target = S.pending && S.pending.spec && S.pending.spec.pool.indexOf(i) >= 0;
+    var chosen = S.pending && S.pending.chosen && S.pending.chosen.indexOf(i) >= 0;
+    var hov = S.hoverCell === i && !S.pending && !S.settings;
+
+    var bgc = mine ? '#171726' : '#161325';
+    if (target) bgc = '#2a2a14';
+    if (chosen) bgc = '#3a3418';
+    box(r.x, r.y, r.w, r.h, bgc, mine ? '#32325a' : '#322852', 2);
+
+    if (target) {
+      ctx.globalAlpha = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+      box(r.x, r.y, r.w, r.h, 'rgba(0,0,0,0)', C.gold, 3);
+      ctx.globalAlpha = 1;
+    }
+
+    if (!c) {
+      if (placeable) {
+        var pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+        ctx.globalAlpha = 0.30 + 0.35 * pulse;
+        box(r.x + 2, r.y + 2, r.w - 4, r.h - 4, '#1e3a29', C.green, 2);
+        ctx.globalAlpha = 1;
+        txt('+', r.x + r.w / 2, r.y + r.h / 2 + 12, 26, '#4d8a5e', 'center', 'bold');
+      }
+      if (hov) box(r.x, r.y, r.w, r.h, 'rgba(0,0,0,0)', '#5c5c8e', 2);
+      return;
+    }
+
+    /* animation: flip = horizontal squash, place/move = pop-in */
+    var fX = S.fx[i];
+    var sx = 1, al = 1;
+    if (fX) {
+      var p = Math.min(1, fX.t / fX.dur);
+      if (fX.type === 'flip') {
+        sx = Math.abs(Math.cos(p * Math.PI));
+      } else if (fX.type === 'place') {
+        var e = 1 - Math.pow(1 - p, 3);
+        sx = 0.6 + 0.4 * e;
+        al = Math.min(1, p * 2.2);
+      }
+    }
+
+    var hidden = c.owner === 'e' && c.face === 'dark' && !c.seen;
+    if (sx < 0.999 || al < 0.999) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, al);
+      ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+      ctx.scale(sx, 1);
+      drawCard(-(r.w - 6) / 2, -(r.h - 6) / 2, r.w - 6, r.h - 6, c.cid, c.face, hidden, false);
+      ctx.restore();
+    } else {
+      drawCard(r.x + 3, r.y + 3, r.w - 6, r.h - 6, c.cid, c.face, hidden, false);
+    }
+
+    if (sel) {
+      ctx.globalAlpha = 0.35 + 0.25 * Math.sin(performance.now() / 200);
+      box(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 'rgba(0,0,0,0)', '#ffe27a', 4);
+      ctx.globalAlpha = 1;
+    } else if (hov && c.owner === 'p') {
+      box(r.x, r.y, r.w, r.h, 'rgba(0,0,0,0)', C.gold, 3);
+    } else if (hov && c.owner === 'e') {
+      box(r.x, r.y, r.w, r.h, 'rgba(0,0,0,0)', '#6b6b9a', 2);
+    }
+  }
+
+  function drawHand() {
+    var rects = handRects();
+    for (var i = 0; i < rects.length; i++) {
+      var rr = rects[i].rect;
+      var cid = S.me.hand[i];
+      if (cid == null) continue;
+      var sel = S.selHand === i;
+      var hov = S.hoverHand === i && !S.settings && !S.pending;
+      var lift = sel ? 12 : (hov ? 7 : 0);
+      var fy = rr.y - lift;
+
+      var fxa = S.handFx[i];
+      var al = 1, dy = 0;
+      if (fxa != null) {
+        var p = Math.min(1, fxa / 0.45);
+        al = p;
+        dy = (1 - p) * 26;
+      }
+
+      if (sel) drawHandTip({ x: rr.x, y: fy, w: rr.w, h: rr.h }, cid);
+
+      ctx.globalAlpha = Math.max(0, al);
+      drawCard(rr.x, fy + dy, rr.w, rr.h, cid, 'light', false, false);
+      ctx.globalAlpha = 1;
+
+      if (sel) {
+        ctx.globalAlpha = 0.4 + 0.3 * Math.sin(performance.now() / 200);
+        box(rr.x - 3, fy - 3, rr.w + 6, rr.h + 6, 'rgba(0,0,0,0)', '#ffe27a', 4);
+        ctx.globalAlpha = 1;
+      } else if (hov) {
+        box(rr.x - 1, fy - 1, rr.w + 2, rr.h + 2, 'rgba(0,0,0,0)', C.gold, 2);
+      }
+    }
+  }
+
+  function drawHandTip(rr, cid) {
+    var card = CARD(cid);
+    var w = 360, h = 152;
+    var x = Math.min(W - w - 12, Math.max(12, rr.x - w / 2 + rr.w / 2));
+    var y = rr.y - h - 12;
+    box(x, y, w, h, '#0d0d18f2', C.gold, 2);
+    txt(card.name + '  ' + card.id, x + 12, y + 24, 16, C.gold, 'left', 'bold');
+    txt('明面 · ' + card.L.n, x + 12, y + 46, 12, C.gold, 'left');
+    wrap(card.L.t, w - 24, 11).slice(0, 2).forEach(function (s, i) { txt(s, x + 12, y + 62 + i * 15, 11, C.text, 'left'); });
+    txt('暗面 · ' + card.D.n, x + 12, y + 100, 12, C.violet, 'left');
+    wrap(card.D.t, w - 24, 11).slice(0, 2).forEach(function (s, i) { txt(s, x + 12, y + 116 + i * 15, 11, C.text, 'left'); });
+  }
+
+  function drawSelection() {
+    var x = 786, y = 56, w = 286;
+    if (S.selCell >= 0 && S.cells[S.selCell]) {
+      var c = S.cells[S.selCell];
+      var card = CARD(c.cid);
+      box(x, y, w, 258, '#0f0f1c', C.line, 1);
+      txt(card.name, x + 12, y + 26, 17, C.text, 'left', 'bold');
+      var posTx = card.pos === 'light' ? '放置：必须明面' : (card.pos === 'dark' ? '放置：必须暗面' : '放置：明暗自选');
+      txt(posTx, x + 12, y + 44, 10.5, mkColOf(card), 'left');
+      txt(c.face === 'light' ? '当前：明面 · ' + card.L.n : '当前：暗面 · ' + card.D.n,
+        x + 12, y + 60, 10.5, c.face === 'light' ? C.gold : C.violet, 'left');
+      var body = c.face === 'light' ? card.L.t : card.D.t;
+      txt('技能：' + (c.face === 'light' ? card.L.n : card.D.n), x + 12, y + 86, 12.5, C.dim, 'left');
+      txt('悬停该卡牌可查看完整效果', x + 12, y + 108, 11, C.faint, 'left');
+      void body;
+      var by = y + 148;
+      if (c.face === 'light') {
+        box(x + 10, by, w - 20, 30, '#2a2210', C.gold, 1);
+        txt('激活技能 (1 行动)', x + w / 2, by + 20, 13, C.gold, 'center');
+        by += 36;
+        box(x + 10, by, w - 20, 30, '#2a1c10', '#c07a3a', 1);
+        txt('翻转→暗 · 造成 1 伤害', x + w / 2, by + 20, 12, '#e0a060', 'center');
+        by += 36;
+      } else {
+        box(x + 10, by, w - 20, 30, '#241a38', C.violet, 1);
+        txt('翻转→明 · 触发暗面效果', x + w / 2, by + 20, 12, '#c3a6f0', 'center');
+        by += 36;
+      }
+      box(x + 10, by, w - 20, 26, '#2a1a1e', '#8a4450', 1);
+      txt('弃置换牌 (1 行动)', x + w / 2, by + 18, 11, '#d08a90', 'center');
+    } else {
+      box(x, y, w, 258, '#0c0c16', '#1a1a2c', 1);
+      txt('操作提示', x + 12, y + 26, 13, C.dim, 'left');
+      txt('点击手牌 → 点击己方空地放置', x + 12, y + 58, 12, C.faint, 'left');
+      txt('点击场上己方卡牌 → 激活/翻转/弃换', x + 12, y + 80, 12, C.faint, 'left');
+      txt('放置时十字相邻 4 格会强制翻面', x + 12, y + 102, 12, C.faint, 'left');
+      txt('明→暗 造成 1 点伤害（主要输出手段）', x + 12, y + 124, 12, C.faint, 'left');
+      txt('暗→明 触发该卡暗面效果', x + 12, y + 146, 12, C.faint, 'left');
+      txt('AI 的暗面卡以卡背显示，不可见', x + 12, y + 168, 12, C.faint, 'left');
+    }
+  }
+
+  function drawPending() {
+    var p = S.pending;
+    if (p.facePick) {
+      box(600, 296, 480, 96, '#0d0d18f0', C.gold, 2);
+      txt('明暗尚未确定，请选择放置方式', 840, 322, 13, C.dim, 'center');
+      box(640, 330, 150, 40, '#2a2210', C.gold, 2);
+      txt('明面放置', 715, 356, 15, C.gold, 'center');
+      box(800, 330, 150, 40, '#241a38', C.violet, 2);
+      txt('暗面放置', 875, 356, 15, '#c3a6f0', 'center');
+      box(960, 330, 90, 40, '#1a1a26', C.line, 2);
+      txt('取消', 1005, 356, 14, C.dim, 'center');
+      return;
+    }
+    if (p.choice) {
+      var ops = p.choice.opts;
+      box(620, 296, 320, 60 + ops.length * 50, '#0d0d18f0', C.gold, 2);
+      txt('请做出选择', 780, 320, 13, C.dim, 'center');
+      for (var i = 0; i < ops.length; i++) {
+        box(640, 330 + i * 50, 240, 40, '#1c1c33', C.line2, 2);
+        txt(ops[i].l, 760, 356 + i * 50, 15, C.text, 'center');
+      }
+      return;
+    }
+    if (p.peek) {
+      box(500, 290, 520, 218, '#0d0d18f0', C.gold, 2);
+      txt('窥探未来：选择 1 张加入手牌', 760, 318, 14, C.dim, 'center');
+      for (var k = 0; k < p.peek.length; k++) {
+        var n = p.peek.length;
+        var xx = 760 - (n * 96) / 2 + k * 96;
+        drawCard(xx, 336, 84, 118, p.peek[k], 'light', false, false);
+      }
+      box(690, 466, 140, 32, '#1a1a26', C.line, 1);
+      txt('全部放回牌堆底', 760, 487, 11, C.dim, 'center');
+      return;
+    }
+    if (p.spec) {
+      box(620, 640, 320, 50, '#0d0d18f0', C.gold, 2);
+      txt(p.spec.hint || '选择目标', 780, 662, 12, C.dim, 'center');
+      txt('已选 ' + p.chosen.length + '/' + p.spec.max, 780, 680, 11, C.gold, 'center');
+      box(700, 690, 200, 1, C.bg, null, 0);
+    }
+  }
+
+  function drawBattleHelp() {
+    box(300, 70, 680, 520, '#08080ff2', C.gold, 2);
+    txt('规则速览', 324, 104, 20, C.gold, 'left', 'bold');
+    var lines = [
+      '棋盘 3×4：上 2 行 AI，下 2 行你。每回合 3 次行动（先手首回合 2 次）。',
+      '放置：受「放置标识」约束（明 / 暗 / 自选），十字相邻 4 格强制翻面并连锁。',
+      '激活：明面卡发动技能后自动翻面。翻转：明→暗 造成 1 点伤害；暗→明 触发暗面。',
+      '弃置换牌：弃场上 1 张 + 抽 1 张，不触发离场效果。抽牌：点「抽牌」或按 D，消耗 1 次行动。',
+      '由效果造成的翻面不再连锁相邻。生命 10 点。胜负：归零 > 特殊胜利 > 牌库耗尽。',
+      'ESC 打开设置（可调动画速度），H 开关本帮助。',
+      '简化：弃手牌 / 先知看牌等选择由系统自动执行；相位偏移仅提示。'
+    ];
+    lines.forEach(function (s, i) { txt(s, 324, 146 + i * 46, 13, C.text, 'left'); });
+    box(420, 600, 440, 48, '#1c1c33', C.line2, 2);
+    txt('知道了', 640, 630, 16, C.text, 'center');
+  }
+
+  function drawOver() {
+    ctx.globalAlpha = 0.82;
+    px(0, 0, W, H, '#04040a');
+    ctx.globalAlpha = 1;
+    var win = S.winner === 'p';
+    var draw = S.winner === 'draw';
+    box(360, 180, 560, 380, '#0d0d18', win ? C.gold : (draw ? C.line2 : C.red), 3);
+    txt(draw ? '平 局' : (win ? '胜 利' : '败 北'), 640, 260, 46, draw ? C.dim : (win ? C.gold : C.red), 'center', 'bold');
+    txt(S.winReason, 640, 300, 16, C.dim, 'center');
+    txt('回合数 ' + S.turnNo + '　造成伤害 ' + S.dmgDealt, 640, 336, 14, C.text, 'center');
+    txt('你的生命 ' + Math.max(0, S.me.hp) + ' ／ AI 生命 ' + Math.max(0, S.foe.hp), 640, 366, 14, C.text, 'center');
+    box(520, 430, 240, 50, '#1c1c33', C.line2, 2);
+    txt('返回标题', 640, 461, 16, C.text, 'center');
+    box(520, 492, 240, 50, '#2a2210', C.gold, 2);
+    txt('再来一局', 640, 523, 16, C.gold, 'center');
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  HANDLING SELECTION ACTIONS (battle right panel buttons)
+   * ---------------------------------------------------------------- */
+  // The selection panel buttons are hit-tested here (called from battleDown
+  // before the board loop) — patched by wrapping battleDown.
+  var _battleDown = battleDown;
+  battleDown = function (x, y) {
+    if (S.settings) return settingsDown(x, y);
+
+    /* The 选明暗 prompt is soft: allow 结束回合 to dismiss it instead of
+     * trapping the player in a target prompt. */
+    if (S.pending && S.pending.facePick && !S.over) {
+      if (hit({ x: 786, y: 380, w: 286, h: 44 }, x, y)) {
+        S.pending = null; S.selHand = -1; S.wantEnd = true; endTurnNow(); return;
+      }
+    }
+    if (S.pending) return pendingDown(x, y);
+    if (S.helpOpen) { if (hit({ x: 420, y: 600, w: 440, h: 48 }, x, y)) S.helpOpen = false; return; }
+    if (hit({ x: 1188, y: 8, w: 84, h: 26 }, x, y)) { S.settings = true; return; }
+
+    if (S.selCell >= 0 && S.cells[S.selCell]) {
+      var c = S.cells[S.selCell];
+      var x0 = 786, by = 204;
+      if (c.owner === 'p') {
+        if (c.face === 'light') {
+          if (hit({ x: x0 + 10, y: by, w: 266, h: 30 }, x, y)) { if (canAct()) { doActivate('p', S.selCell); S.selCell = -1; } return; }
+          if (hit({ x: x0 + 10, y: by + 36, w: 266, h: 30 }, x, y)) { if (canAct()) { doFlipAction('p', S.selCell); S.selCell = -1; } return; }
+          if (hit({ x: x0 + 10, y: by + 72, w: 266, h: 26 }, x, y)) { if (canAct()) { doDiscardDraw('p', S.selCell); S.selCell = -1; } return; }
+        } else {
+          if (hit({ x: x0 + 10, y: by, w: 266, h: 30 }, x, y)) { if (canAct()) { doFlipAction('p', S.selCell); S.selCell = -1; } return; }
+          if (hit({ x: x0 + 10, y: by + 36, w: 266, h: 26 }, x, y)) { if (canAct()) { doDiscardDraw('p', S.selCell); S.selCell = -1; } return; }
+        }
+      }
+    }
+    return _battleDown(x, y);
+  };
+
+  /* ---------------------------------------------------------------- *
+   *  SETTINGS OVERLAY (ESC)
+   * ---------------------------------------------------------------- */
+  var SET_BTNS = {
+    resume: { x: 470, y: 232, w: 340, h: 46 },
+    speedSlow: { x: 470, y: 316, w: 106, h: 40 },
+    speedNormal: { x: 586, y: 316, w: 106, h: 40 },
+    speedFast: { x: 702, y: 316, w: 108, h: 40 },
+    rules: { x: 470, y: 374, w: 340, h: 42 },
+    leave: { x: 470, y: 428, w: 340, h: 46 }
+  };
+
+  function settingsDown(x, y) {
+    if (hit(SET_BTNS.resume, x, y)) { S.settings = false; return; }
+    if (hit(SET_BTNS.speedSlow, x, y)) { S.speed = 2.1; return; }
+    if (hit(SET_BTNS.speedNormal, x, y)) { S.speed = 1.6; return; }
+    if (hit(SET_BTNS.speedFast, x, y)) { S.speed = 1.0; return; }
+    if (hit(SET_BTNS.rules, x, y)) { S.settings = false; S.helpOpen = true; return; }
+    if (hit(SET_BTNS.leave, x, y)) {
+      S.settings = false;
+      S.pending = null;
+      S.over = false;
+      S.q.length = 0;
+      S.qBlock = false;
+      S.paused = false;
+      S.timers.length = 0;
+      S.screen = 'title';
+      S.leaveConfirm = false;
+      return;
+    }
+  }
+
+  function drawSettings() {
+    ctx.globalAlpha = 0.86;
+    px(0, 0, W, H, '#04040a');
+    ctx.globalAlpha = 1;
+    box(430, 150, 420, 380, '#101020', C.line2, 3);
+    txt('设置', 640, 196, 26, C.text, 'center', 'bold');
+    px(470, 212, 340, 1, C.line);
+
+    btn(SET_BTNS.resume.x, SET_BTNS.resume.y, SET_BTNS.resume.w, SET_BTNS.resume.h,
+      '继续游戏', true, C.green, '#15281c', '#101020');
+
+    txt('动画速度', 470, 300, 13, C.dim, 'left');
+    txt('当前：' + (S.speed >= 2 ? '很慢' : (S.speed >= 1.5 ? '正常' : '较快')), 810, 300, 11, C.faint, 'right');
+
+    var sp = S.speed;
+    var items = [
+      { r: SET_BTNS.speedSlow, l: '很慢', v: 2.1 },
+      { r: SET_BTNS.speedNormal, l: '正常', v: 1.6 },
+      { r: SET_BTNS.speedFast, l: '较快', v: 1.0 }
+    ];
+    items.forEach(function (it) {
+      var on = Math.abs(sp - it.v) < 0.01;
+      var hov = hit(it.r, pointer.x, pointer.y);
+      box(it.r.x, it.r.y, it.r.w, it.r.h, on ? '#2a2210' : (hov ? '#1c1c30' : '#151522'),
+        on ? C.gold : C.line, on ? 2 : 1);
+      txt(it.l, it.r.x + it.r.w / 2, it.r.y + 26, 14, on ? C.gold : C.dim, 'center', on ? 'bold' : '');
+    });
+
+    btn(SET_BTNS.rules.x, SET_BTNS.rules.y, SET_BTNS.rules.w, SET_BTNS.rules.h,
+      '查看规则', true, C.cyan, '#10262a', '#101020');
+
+    btn(SET_BTNS.leave.x, SET_BTNS.leave.y, SET_BTNS.leave.w, SET_BTNS.leave.h,
+      '离开游戏（返回标题）', true, C.red, '#2a1418', '#101020');
+
+    txt('ESC 返回对局 · 离开游戏会放弃当前对局', 640, 512, 11, C.faint, 'center');
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  LOOP
+   * ---------------------------------------------------------------- */
+  function tick(dt) {
+    if (S.msgT > 0) S.msgT -= dt;
+    /* board slides when the log panel folds / unfolds */
+    if (L.bx !== L.bxT) {
+      L.bx += (L.bxT - L.bx) * Math.min(1, dt * 9);
+      if (Math.abs(L.bx - L.bxT) < 0.6) L.bx = L.bxT;
+    }
+    for (var fi = S.fly.length - 1; fi >= 0; fi--) {
+      S.fly[fi].t += dt;
+      if (S.fly[fi].t >= S.fly[fi].dur) S.fly.splice(fi, 1);
+    }
+    for (var i = S.floaters.length - 1; i >= 0; i--) {
+      var f = S.floaters[i]; f.life -= dt; f.y += dt * 22;
+      if (f.life <= 0) S.floaters.splice(i, 1);
+    }
+    for (var a = S.anim.length - 1; a >= 0; a--) {
+      S.anim[a].t += dt;
+      if (S.anim[a].t > 0.5) S.anim.splice(a, 1);
+    }
+    for (var k in S.fx) {
+      S.fx[k].t += dt;
+      if (S.fx[k].t >= S.fx[k].dur) delete S.fx[k];
+    }
+    for (var h in S.handFx) {
+      S.handFx[h] += dt;
+      if (S.handFx[h] > 0.6) delete S.handFx[h];
+    }
+    if (S.banner) {
+      S.banner.t += dt;
+      if (S.banner.t >= S.banner.dur) S.banner = null;
+    }
+    if (S.shake > 0) S.shake = Math.max(0, S.shake - dt * 3);
+
+    if (S.timers.length) {
+      var due = [];
+      S.timers = S.timers.filter(function (tm) {
+        tm.t -= dt;
+        if (tm.t <= 0) { due.push(tm); return false; }
+        return true;
+      });
+      due.forEach(function (tm) { try { tm.fn(); } catch (e) { void e; } });
+    }
+
+    /* Watchdog: never let a paused/blocked state outlive its animation. If the
+     * turn is held without any timer able to release it, release it here so
+     * 「结束回合」 can never dead-lock. */
+    if (S.qBlock) {
+      S.qBlockT += dt;
+      if (!S.timers.length || S.qBlockT > 8) { S.qBlock = false; S.qBlockT = 0; pump(); }
+    } else { S.qBlockT = 0; }
+    if (S.paused) {
+      S.pauseT += dt;
+      if (!S.timers.length || S.pauseT > 8) { S.paused = false; S.pauseT = 0; }
+    } else { S.pauseT = 0; }
+
+    /* Pending "end turn" request: honour it the moment the board settles. */
+    if (S.wantEnd) {
+      if (S.over || S.turn !== 'p') { S.wantEnd = false; }
+      else if (!S.q.length && !S.qBlock && !S.paused && !S.pending) {
+        S.wantEnd = false;
+        endTurnNow();
+      }
+    }
+
+    if (S.screen === 'battle' && !S.over && !S.settings) {
+      if (S.turn === 'e' && !S.pending && !S.paused) {
+        S.aiDelay -= dt;
+        if (S.aiDelay <= 0 && !S.q.length && !S.busy) enemyTurnStep();
+      }
+    }
+  }
+
+  function loop(ts) {
+    var dt = S && S.lastT ? Math.min(0.05, (ts - S.lastT) / 1000) : 0.016;
+    S.frames++; S.acc += dt;
+    if (S.acc > 0.5) { S.fps = Math.round(S.frames / S.acc); S.frames = 0; S.acc = 0; }
+    S.lastT = ts;
+    tick(dt);
+    draw();
+    drawFloaters();
+    drawBanner();
+    requestAnimationFrame(loop);
+  }
+
+  function drawBanner() {
+    if (!S.banner || S.screen !== 'battle' || S.settings || S.over) return;
+    var b = S.banner;
+    var p = b.t / b.dur;
+    var a = p < 0.15 ? p / 0.15 : (p > 0.75 ? (1 - p) / 0.25 : 1);
+    ctx.globalAlpha = Math.max(0, Math.min(1, a)) * 0.97;
+    box(L.bx - 14, 258, 312, 40, '#0b0b16', C.gold, 2);
+    txt(b.text, L.bx - 2, 285, 16, C.gold, 'left', 'bold');
+    if (b.sub) txt(b.sub, L.bx + 286, 284, 10.5, C.dim, 'right');
+    ctx.globalAlpha = 1;
+  }
+
+  function drawFloaters() {
+    S.floaters.forEach(function (f) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.life));
+      var x = 640, y = f.s === 'e' ? 300 : 470;
+      txt(f.t, x, y - f.y, 26, f.col, 'center', 'bold');
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  /* discarded cards flying to the pile */
+  function drawFly() {
+    S.fly.forEach(function (f) {
+      var p = Math.min(1, f.t / f.dur);
+      var e = p * p * (3 - 2 * p);
+      var mx = (f.x0 + f.x1) / 2;
+      var my = Math.min(f.y0, f.y1) - 130;
+      var x = (1 - e) * (1 - e) * f.x0 + 2 * (1 - e) * e * mx + e * e * f.x1;
+      var y = (1 - e) * (1 - e) * f.y0 + 2 * (1 - e) * e * my + e * e * f.y1;
+      var sc = 0.92 - 0.45 * p;
+      var cw = 62 * sc, ch = 84 * sc;
+      ctx.globalAlpha = Math.min(1, (1 - p) * 2.4);
+      drawCard(x - cw / 2, y - ch / 2, cw, ch, f.cid, 'light', false, true);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  /* hover tooltip: full card text appears only while the pointer is on a card */
+  function drawTooltip() {
+    if (!S || S.screen !== 'battle' || S.settings || S.over || S.helpOpen || S.pending) return;
+    var cid = null, face = 'light', hidden = false, anchor = null;
+    if (S.hoverHand >= 0 && S.me.hand[S.hoverHand] != null) {
+      cid = S.me.hand[S.hoverHand];
+      var hr = handRects()[S.hoverHand];
+      anchor = hr ? hr.rect : null;
+    } else if (S.hoverCell >= 0 && S.cells[S.hoverCell]) {
+      var c = S.cells[S.hoverCell];
+      cid = c.cid; face = c.face;
+      hidden = c.owner === 'e' && c.face === 'dark' && !c.seen;
+      anchor = cellRect(S.hoverCell);
+    }
+    if (!cid || !anchor) return;
+    drawCardTip(anchor, cid, face, hidden);
+  }
+
+  function drawCardTip(anchor, cid, face, hidden) {
+    var card = CARD(cid);
+    var w = 404, h = 218;
+    var x = Math.max(8, Math.min(W - w - 8, anchor.x + anchor.w / 2 - w / 2));
+    var y = anchor.y - h - 12;
+    if (y < 46) y = Math.min(H - h - 40, anchor.y + anchor.h + 12);
+    box(x, y, w, h, '#0b0b16f7', C.gold, 2);
+    px(x, y, w, 3, C.gold);
+    txt(card.name, x + 14, y + 26, 18, C.gold, 'left', 'bold');
+    txt(card.id, x + w - 14, y + 26, 11, C.faint, 'right');
+
+    var posTx = card.pos === 'light' ? '放置：必须明面'
+      : (card.pos === 'dark' ? '放置：必须暗面' : '放置：明暗自选');
+    txt(posTx, x + 14, y + 46, 11.5, mkColOf(card), 'left');
+    txt('当前 ' + (face === 'light' ? '明面' : '暗面'), x + w - 14, y + 46, 11.5,
+      face === 'light' ? C.gold : C.violet, 'right');
+
+    if (hidden) {
+      txt('暗面卡对对手保密：只能看到卡背', x + 14, y + 92, 13, C.dim, 'left');
+      txt('（除非卡牌效果允许查看）', x + 14, y + 114, 12, C.faint, 'left');
+      return;
+    }
+
+    var yy = y + 72;
+    txt('明面技能 · ' + card.L.n, x + 14, yy, 12.5, C.gold, 'left', 'bold');
+    var ll = wrap(card.L.t, w - 28, 11);
+    ll.slice(0, 3).forEach(function (s, i) { txt(s, x + 14, yy + 17 + i * 15, 11, C.text, 'left'); });
+    yy += 17 + Math.min(3, ll.length) * 15 + 10;
+    txt('暗面效果 · ' + card.D.n, x + 14, yy, 12.5, C.violet, 'left', 'bold');
+    var dl = wrap(card.D.t, w - 28, 11);
+    dl.slice(0, 3).forEach(function (s, i) { txt(s, x + 14, yy + 17 + i * 15, 11, C.text, 'left'); });
+  }
+
+  /* ---------------------------------------------------------------- *
+   *  AUTOPILOT (playtest harness)
+   * ---------------------------------------------------------------- */
+  window.__debug = function () { return S; };
+  window.__click = function (x, y) { if (S) onDown(x, y); };
+  window.__hover = function (x, y) { pointer.x = x; pointer.y = y; };
+
+  window.__gameState = function () {
+    return {
+      phase: !S ? 'title' : (S.screen === 'title' || S.screen === 'build' || S.screen === 'help') ? 'title'
+        : (S.over ? (S.winner === 'p' ? 'won' : (S.winner === 'e' ? 'lost' : 'won')) : 'playing'),
+      score: S ? S.dmgDealt : 0,
+      hearts: S ? Math.max(0, S.me.hp) : 10,
+      fps: S ? S.fps : 60,
+      hero: { x: 640, y: 400 },
+      pickups: [],
+      enemies: [],
+      world: { w: W, h: H }
+    };
+  };
+
+  window.__autoplay = function () {
+    if (!S) return;
+    if (S.screen === 'title') { startBattle(makeDeckArray()); return; }
+    if (S.screen === 'build') { startBattle(makeDeckArray()); return; }
+    if (S.screen === 'help') { S.screen = 'title'; return; }
+    if (S.screen === 'over') { startBattle(makeDeckArray()); return; }
+    if (S.pending) {
+      var p = S.pending;
+      if (p.spec && p.spec.min > 0 && p.chosen.length < p.spec.min) {
+        p.chosen = aiChoose(p.spec, p.spec.pool.filter(function (i) { return p.chosen.indexOf(i) < 0; }),
+          p.spec.max - p.chosen.length, p.spec.min - p.chosen.length);
+      }
+      confirmPending();
+      return;
+    }
+    if (S.turn !== 'p' || S.over || S.q.length) return;
+    if (S.paused || S.qBlock || S.settings) return;
+    if (S.ap <= 0) { endTurnNow(); return; }
+    var a = aiBestAction('p');
+    if (!a) { endTurnNow(); return; }
+    if (a.k === 'act') doActivate('p', a.ci);
+    else if (a.k === 'flipL' || a.k === 'flipD') doFlipAction('p', a.ci);
+    else if (a.k === 'disc') doDiscardDraw('p', a.ci);
+    else if (a.k === 'place') doPlace('p', a.hi, a.ci, a.face);
+    else doDraw('p');
+  };
+
+  /* ---------------------------------------------------------------- *
+   *  BOOT
+   * ---------------------------------------------------------------- */
+  loadDeck();
+  buildRows();
+  S = newState();
+  window.__renderSlots = function () { return {}; };
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ source: 'dsh-game-studio', type: 'renders', renders: {} }, '*');
+    }
+  } catch (e) { void e; }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body></html>
